@@ -17,7 +17,7 @@ const num = (k: string, d: number) => (params.has(k) && !Number.isNaN(Number(par
 const settings = {
   mouse: params.has('mouse'), // отладка: мышь вместо глаз
   noise: num('noise', 0), // отладка: искусственная ошибка мыши, px
-  dwellMs: num('dwell', 1000),
+  dwellMs: num('dwell', 0), // 0 — по выбранной скорости
   level: Math.min(3, Math.max(1, num('level', 2))) as 1 | 2 | 3,
   zoom: (params.get('zoom') ?? 'auto') as 'auto' | 'always' | 'never' | 'scan',
   test: params.get('test'), // 'accuracy' — экран проверки точности
@@ -59,6 +59,24 @@ interface GazeSample {
 }
 
 const calibrator = new Calibrator();
+// скорость выбора: сколько держать взгляд на плитке
+const SPEEDS = [
+  { id: 'slow', label: 'медленно', ms: 2500 },
+  { id: 'mid', label: 'средне', ms: 2000 },
+  { id: 'fast', label: 'быстро', ms: 1300 },
+];
+const SPEED_KEY = 'chess-gaze-speed';
+function speed() {
+  let id = 'mid';
+  try { id = localStorage.getItem(SPEED_KEY) ?? 'mid'; } catch { /* по умолчанию */ }
+  return SPEEDS.find((s) => s.id === id) ?? SPEEDS[1];
+}
+function nextSpeed() {
+  const i = (SPEEDS.indexOf(speed()) + 1) % SPEEDS.length;
+  try { localStorage.setItem(SPEED_KEY, SPEEDS[i].id); } catch { /* без сохранения */ }
+  return SPEEDS[i];
+}
+const dwellMs = () => settings.dwellMs || speed().ms;
 const INPUT_KEY = 'chess-gaze-input';
 function inputMode(): 'eyes' | 'head' {
   if (settings.input) return settings.input;
@@ -141,7 +159,7 @@ if (settings.mouse) {
 
 // ---------- цели с удержанием ----------
 class GazeTargets {
-  sel = new DwellSelector({ dwellMs: settings.dwellMs, snapPx: 120, refractoryMs: 600, graceMs: 400 });
+  sel = new DwellSelector({ dwellMs: dwellMs(), snapPx: 120, refractoryMs: 600, graceMs: 400 });
   private els = new Map<string, HTMLElement>();
   private key = '';
 
@@ -215,7 +233,9 @@ async function showSetup() {
     setInputMode(inputMode() === 'head' ? 'eyes' : 'head');
     showMode();
   };
-  row.append(go, ' ', fs, ' ', modeBtn);
+  const speedBtn = el('button', 'help', `Скорость выбора: ${speed().label}`);
+  speedBtn.onclick = () => (speedBtn.textContent = `Скорость выбора: ${nextSpeed().label}`);
+  row.append(go, ' ', fs, ' ', modeBtn, ' ', speedBtn);
   s.append(h, p, prev, hint, row);
   app.append(s);
   fs.onclick = () => document.documentElement.requestFullscreen?.().catch(() => {});
@@ -498,7 +518,7 @@ function halvesScreen(summaryHtml: string, left: [string, string], right: [strin
   }
   app.append(wrap, sum);
   const gt = new GazeTargets();
-  gt.sel.opts.dwellMs = Math.max(settings.dwellMs, 1500);
+  gt.sel.opts.dwellMs = Math.max(dwellMs(), 1500);
   gt.sel.opts.snapPx = 60;
   gt.set(new Map([['left', a], ['right', b]]));
   a.onclick = () => onPick('left');
@@ -648,11 +668,18 @@ function showTilesGame() {
 
   const ctl = new GameController({ needsZoom: () => false, save: (pgn) => storage.set(SAVE_KEY, pgn) }, storage.get(SAVE_KEY) ?? undefined);
   const flow = new TileFlow(ctl);
+  flow.speedLabel = settings.dwellMs ? `${settings.dwellMs} мс` : speed().label;
   (window as any).__game = ctl;
   (window as any).__flow = flow;
   const gt = new GazeTargets();
   gt.sel.opts.snapPx = 40;
   gt.sel.opts.switchMs = 250;
+  // спокойный темп: после каждого шага пауза, повторный выбор только после перевода взгляда,
+  // при потере глаз всё сбрасывается и после возвращения нужна секунда
+  gt.sel.opts.refractoryMs = 1500;
+  gt.sel.opts.rearm = true;
+  gt.sel.opts.settleMs = 1000;
+  gt.sel.opts.dwellMs = dwellMs();
   let tileById = new Map<string, Tile>();
   let pending: { id: string; x: number; y: number; features: number[][] }[] = [];
   let botBusy = false;
@@ -729,7 +756,7 @@ function showTilesGame() {
     // одна понятная инструкция на каждом шаге
     const pieceName = (sq: string | null) => (sq ? `${NAME[ctl.game.get(sq as any)?.type ?? 'p']} ${sq}` : '');
     let stepText = '';
-    let help = 'Смотрите на плитку справа и держите взгляд, пока не заполнится кольцо. Доска только показывает.';
+    let help = `Смотрите на плитку справа ${(dwellMs() / 1000).toFixed(1).replace('.', ',')} с, пока не заполнится кольцо. Доска только показывает.`;
     if (ctl.phase === 'piece') {
       if (flow.step === 'type') stepText = 'Шаг 1. Какой фигурой ходить?';
       else if (flow.step === 'piece') stepText = `Шаг 2. Какой ${flow.type ? NAME[flow.type].toLowerCase() : ''}? Он подсветится на доске.`;
@@ -757,6 +784,13 @@ function showTilesGame() {
     if (fire && fire.features.length) pending.push({ id, x: fire.center.x, y: fire.center.y, features: fire.features });
     if (id === 'back') pending = pending.slice(0, -2); // «Назад» и ошибочный выбор перед ним не учим
     if (id === 'new') pending = [];
+    if (id === 'speed') {
+      const sp = nextSpeed();
+      gt.sel.opts.dwellMs = dwellMs();
+      flow.speedLabel = sp.label;
+      render();
+      return;
+    }
     const { moved } = flow.activate(id);
     if (id === 'confirm') {
       for (const p of pending) calibrator.addConfirmed(p.x, p.y, p.features);
@@ -793,9 +827,19 @@ function showTilesGame() {
 
   render();
   askSuggestion();
+  let lastState = '';
   handler = (s) => {
-    banner.hidden = s.t - lastPointT < 1500;
     const fire = gt.step(s);
+    const st = gt.sel.state;
+    if (st !== lastState) {
+      lastState = st;
+      side.classList.toggle('resting', st === 'resting');
+      side.classList.toggle('lost', st === 'lost' || st === 'settling');
+      banner.hidden = st !== 'lost' && st !== 'settling';
+      banner.textContent =
+        st === 'lost' ? 'Глаз не видно — ничего не выбирается. Посмотрите на экран, чтобы продолжить.' : 'Глаза снова видно. Продолжаем через секунду…';
+      banner.classList.toggle('calm', st === 'settling');
+    }
     const f = gt.sel.focused;
     if (f !== lastFocus) {
       lastFocus = f;

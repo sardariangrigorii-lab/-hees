@@ -84,6 +84,38 @@ describe('удержание взгляда', () => {
     expect(focus.includes('b')).toBe(false);
     expect(fired?.id).toBe('a');
   });
+  it('после выбора та же цель не срабатывает снова, пока взгляд не уйдёт и не вернётся', () => {
+    const d = new DwellSelector({ dwellMs: 500, snapPx: 50, refractoryMs: 300, graceMs: 300, rearm: true });
+    d.setTargets(T);
+    const fires: string[] = [];
+    let t = 0;
+    for (; t <= 3000; t += 33) {
+      const f = d.update(t, { x: 50, y: 50 }); // всё время смотрит на a
+      if (f) fires.push(f.id);
+    }
+    expect(fires).toEqual(['a']);
+    for (; t <= 3600; t += 33) {
+      const f = d.update(t, { x: 150, y: 50 }); // ушёл на b
+      if (f) fires.push(f.id);
+    }
+    for (; t <= 4500; t += 33) {
+      const f = d.update(t, { x: 50, y: 50 });
+      if (f) fires.push(f.id);
+    }
+    expect(fires).toEqual(['a', 'b', 'a']);
+  });
+  it('если глаз не видно, накопленное сбрасывается, а после возвращения нужна пауза', () => {
+    const d = new DwellSelector({ dwellMs: 600, snapPx: 50, refractoryMs: 0, graceMs: 300, settleMs: 800 });
+    d.setTargets(T);
+    let t = 0;
+    for (; t < 500; t += 33) d.update(t, { x: 50, y: 50 });
+    for (; t < 1500; t += 33) d.update(t, null);
+    expect(d.state).toBe('lost');
+    expect(d.progress('a')).toBe(0);
+    let fireAt = -1;
+    for (; t < 4000 && fireAt < 0; t += 33) if (d.update(t, { x: 50, y: 50 })) fireAt = t;
+    expect(fireAt - 1500).toBeGreaterThanOrEqual(800 + 600 - 40);
+  });
   it('короткая потеря глаз не сбрасывает удержание', () => {
     const d = new DwellSelector({ dwellMs: 1000, snapPx: 50, refractoryMs: 0, graceMs: 400 });
     d.setTargets(T);

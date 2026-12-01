@@ -38,6 +38,8 @@ export class TileFlow {
   page = 0;
   /** рекомендуемый ход для подсказки (считает бот за белых) */
   suggest: { from: string; to: string } | null = null;
+  /** подпись текущей скорости для плитки на паузе */
+  speedLabel = '';
   /** какие шаги были пропущены, потому что вариант был один — чтобы «Назад» вёл куда надо */
   private skipped = { type: false, piece: false };
 
@@ -163,7 +165,13 @@ export class TileFlow {
       };
     }
     if (ph === 'paused') {
-      return { options: [{ id: 'resume', label: 'Продолжить', squares: [], primary: true }], nav: [{ id: 'new', label: 'Новая игра', squares: [] }] };
+      return {
+        options: [{ id: 'resume', label: 'Продолжить', squares: [], primary: true }],
+        nav: [
+          { id: 'speed', label: 'Скорость', sub: this.speedLabel, squares: [] },
+          { id: 'new', label: 'Новая игра', squares: [] },
+        ],
+      };
     }
     if (ph === 'over') return { options: [{ id: 'new', label: 'Новая игра', squares: [], primary: true }], nav: [] };
     if (ph === 'bot') return { options: [], nav: [] };

@@ -144,3 +144,9 @@ svg.arrow { position: absolute; inset: 0; width: 100%; height: 100%; pointer-eve
 /* спокойнее: без резких переходов */
 .tile { transition: background-color .25s, outline-color .25s; }
 .sq { transition: box-shadow .25s; }
+
+/* пауза после шага: плитки приглушены, ничего не выбирается */
+.tiles-side .tile { transition: opacity .3s, background-color .25s, outline-color .25s; }
+.tiles-side.resting .tile { opacity: .45; }
+.tiles-side.lost .tile { opacity: .3; }
+.banner.calm { background: #2f7a55; }

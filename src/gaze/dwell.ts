@@ -28,7 +28,16 @@ export interface DwellOptions {
    * Короткие скачки взгляда к соседу не перекрашивают экран и не сбивают кольцо.
    */
   switchMs?: number;
+  /**
+   * Перевзвод: после выбора цель, на которую игрок уже смотрит, не начнёт копиться,
+   * пока взгляд не уйдёт с неё и не вернётся. Так одно долгое смотрение не выбирает два раза.
+   */
+  rearm?: boolean;
+  /** После потери глаз дольше graceMs всё накопленное сбрасывается, и копить можно только после settleMs устойчивого взгляда. */
+  settleMs?: number;
 }
+
+export type DwellState = 'ready' | 'resting' | 'lost' | 'settling';
 
 export interface DwellFire {
   id: string;
@@ -80,6 +89,20 @@ export class DwellSelector {
   private targets: Target[] = [];
   private pendingId: string | null | undefined = undefined;
   private pendingSince = 0;
+  /** цель, которую нужно «перевзвести» (уйти и вернуться) */
+  private armBlocked: string | null = null;
+  private armCheck = false;
+  /** где был взгляд в момент последнего выбора */
+  private firePoint: { x: number; y: number } | null = null;
+  private awaySince: number | null = null;
+  private visibleSince = 0;
+  private lostLong = false;
+  private _state: DwellState = 'ready';
+
+  /** Что сейчас происходит — для подсказки на экране. */
+  get state(): DwellState {
+    return this._state;
+  }
 
   constructor(public opts: DwellOptions = { ...DEFAULT_DWELL }) {}
 
@@ -97,6 +120,9 @@ export class DwellSelector {
     this.feats.clear();
     this.current = null;
     if (refractory) this.blockedUntil = tMs + this.opts.refractoryMs;
+    this.armBlocked = null;
+    this.armCheck = !!this.opts.rearm;
+    this.awaySince = null;
   }
 
   /** Прогресс цели 0..1 для отрисовки кольца. */
@@ -115,18 +141,52 @@ export class DwellSelector {
   update(tMs: number, point: { x: number; y: number } | null, features?: number[] | null): DwellFire | null {
     const dt = this.lastT === null ? 0 : Math.min(tMs - this.lastT, 200);
     this.lastT = tMs;
-    if (tMs < this.blockedUntil) {
-      this.current = point ? pickTarget(this.targets, point.x, point.y, this.opts.snapPx, this.current) : null;
-      return null;
-    }
     if (!point) {
-      // глаза пропали: ничего не копим; после паузы постепенно забываем
-      if (tMs - this.lastSeen > this.opts.graceMs) this.decayAll(dt, null);
+      // глаза пропали: ничего не копим; после короткой паузы всё накопленное сбрасывается
+      if (tMs - this.lastSeen > this.opts.graceMs) {
+        if (this.opts.settleMs) {
+          if (!this.lostLong) {
+            this.acc.clear();
+            this.feats.clear();
+          }
+          this.lostLong = true;
+        } else this.decayAll(dt, null);
+        this._state = 'lost';
+      }
       this.current = null;
       return null;
     }
+    if (this.lostLong) {
+      this.lostLong = false;
+      this.visibleSince = tMs;
+    }
     this.lastSeen = tMs;
     const raw = pickTarget(this.targets, point.x, point.y, this.opts.snapPx, this.current);
+    if (tMs < this.blockedUntil) {
+      this.current = raw;
+      this._state = 'resting';
+      return null;
+    }
+    if (this.opts.settleMs && tMs - this.visibleSince < this.opts.settleMs) {
+      // глаза только что вернулись: сначала спокойно осмотреться
+      this.current = raw;
+      this._state = 'settling';
+      return null;
+    }
+    this._state = 'ready';
+    // перевзвод: цель под взглядом в момент смены шага заблокирована, пока взгляд с неё не уйдёт
+    // блокируется только если взгляд так и остался там, где был при выборе
+    if (this.armCheck) {
+      this.armCheck = false;
+      const fp = this.firePoint;
+      this.armBlocked = fp && Math.hypot(point.x - fp.x, point.y - fp.y) < 90 ? raw : null;
+    }
+    if (this.armBlocked !== null) {
+      if (raw !== this.armBlocked) {
+        this.awaySince ??= tMs;
+        if (tMs - this.awaySince >= 300) this.armBlocked = null;
+      } else this.awaySince = null;
+    }
     const sw = this.opts.switchMs ?? 0;
     if (raw !== this.current) {
       if (this.pendingId !== raw) {
@@ -139,7 +199,7 @@ export class DwellSelector {
       }
     } else this.pendingId = undefined;
     // кольцо растёт, только пока взгляд действительно на выделенной цели; скачок к соседу его не сбрасывает
-    const id = raw === this.current ? this.current : null;
+    const id = raw === this.current && raw !== this.armBlocked ? this.current : null;
     this.decayAll(dt, this.current);
     if (!id) return null;
     const v = (this.acc.get(id) ?? 0) + dt;
@@ -153,6 +213,7 @@ export class DwellSelector {
     if (v >= this.opts.dwellMs) {
       const t = this.targets.find((x) => x.id === id)!;
       const fire: DwellFire = { id, center: center(t.rect), features: this.feats.get(id) ?? [] };
+      this.firePoint = { ...point };
       this.reset(tMs, true);
       return fire;
     }

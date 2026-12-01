@@ -71,6 +71,19 @@ describe('удержание взгляда', () => {
     }
     expect(fired).toBe('b');
   });
+  it('короткий скачок к соседу не переносит выделение и не сбрасывает кольцо', () => {
+    const d = new DwellSelector({ dwellMs: 1000, snapPx: 50, refractoryMs: 0, graceMs: 300, switchMs: 250 });
+    d.setTargets(T);
+    let fired = null;
+    const focus: (string | null)[] = [];
+    for (let t = 0; t <= 2000 && !fired; t += 33) {
+      const jump = t >= 400 && t < 560; // 160 мс взгляд на соседнюю цель
+      fired = d.update(t, jump ? { x: 150, y: 50 } : { x: 50, y: 50 });
+      focus.push(d.focused);
+    }
+    expect(focus.includes('b')).toBe(false);
+    expect(fired?.id).toBe('a');
+  });
   it('короткая потеря глаз не сбрасывает удержание', () => {
     const d = new DwellSelector({ dwellMs: 1000, snapPx: 50, refractoryMs: 0, graceMs: 400 });
     d.setTargets(T);

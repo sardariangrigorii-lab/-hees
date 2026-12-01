@@ -9,7 +9,7 @@ import { Tracker } from './gaze/tracker';
 import { SyntheticTracker } from './gaze/synthetic';
 import { FILES, GameController } from './game/controller';
 import { issueUrl } from './report';
-import { TileFlow, type Tile } from './game/tiles';
+import { NAME, TileFlow, type Tile } from './game/tiles';
 
 // ---------- настройки из адреса ----------
 const params = new URLSearchParams(location.search);
@@ -21,7 +21,8 @@ const settings = {
   level: Math.min(3, Math.max(1, num('level', 2))) as 1 | 2 | 3,
   zoom: (params.get('zoom') ?? 'auto') as 'auto' | 'always' | 'never' | 'scan',
   test: params.get('test'), // 'accuracy' — экран проверки точности
-  cursor: params.get('cursor') !== '0',
+  // кружок взгляда по умолчанию скрыт: он дрожит и отвлекает; ?cursor=1 — показать
+  cursor: params.get('cursor') === '1',
   // 'head' — управление поворотом головы (точнее), 'eyes' — только глаза
   input: (params.get('input') ?? '') as '' | 'eyes' | 'head',
   // 'tiles' — выбор хода крупными плитками (по умолчанию), 'board' — прямо на доске
@@ -72,7 +73,8 @@ function setInputMode(m: 'eyes' | 'head') {
   settings.input = m;
   try { localStorage.setItem(INPUT_KEY, m); } catch { /* без сохранения */ }
 }
-const smoother = new GazeSmoother();
+// сильное сглаживание: спокойная точка важнее скорости, плитки большие
+const smoother = new GazeSmoother(0.35, 0.002);
 let handler: ((s: GazeSample) => void) | null = null;
 let lastPointT = 0;
 let cursorVisible = false;
@@ -603,7 +605,7 @@ function getBot() {
   return bot;
 }
 
-function askBotMove(fen: string): Promise<{ from: string; to: string; promotion?: string } | null> {
+function askBotMove(fen: string, timeMs?: number): Promise<{ from: string; to: string; promotion?: string } | null> {
   const w = getBot();
   const id = Math.random();
   return new Promise((resolve) => {
@@ -613,7 +615,7 @@ function askBotMove(fen: string): Promise<{ from: string; to: string; promotion?
       resolve(e.data.move);
     };
     w.addEventListener('message', on);
-    w.postMessage({ id, fen, level: settings.level });
+    w.postMessage({ id, fen, level: timeMs ? 2 : settings.level, timeMs });
   });
 }
 
@@ -650,6 +652,7 @@ function showTilesGame() {
   (window as any).__flow = flow;
   const gt = new GazeTargets();
   gt.sel.opts.snapPx = 40;
+  gt.sel.opts.switchMs = 250;
   let tileById = new Map<string, Tile>();
   let pending: { id: string; x: number; y: number; features: number[][] }[] = [];
   let botBusy = false;
@@ -695,11 +698,15 @@ function showTilesGame() {
     if (t.glyph) e.append(el('div', 'tile-glyph', GL[t.glyph] + '\uFE0E'));
     e.append(el('div', 'tile-label', t.label));
     if (t.sub) e.append(el('div', 'tile-sub', t.sub));
+    if (t.star) {
+      e.classList.add('star');
+      e.append(el('div', 'tile-star', '★ совет'));
+    }
     e.onclick = () => onActivate(t.id, null);
     return e;
   }
 
-  function render() {
+  function render(force = true) {
     const { options, nav } = flow.tiles();
     grid.replaceChildren();
     navRow.replaceChildren();
@@ -719,13 +726,28 @@ function showTilesGame() {
     }
     grid.dataset.n = String(options.length);
     navRow.hidden = nav.length === 0;
-    const stepText =
-      ctl.phase === 'piece'
-        ? flow.step === 'type' ? 'Какой фигурой ходить?' : flow.step === 'piece' ? 'Какая именно?' : `Куда пойдёт ${flow.from}?`
-        : ctl.phase === 'promo' ? 'Во что превратить пешку?' : ctl.message;
-    status.replaceChildren(el('div', '', ctl.phase === 'piece' && ctl.message.startsWith('Чёрные') ? `${ctl.message.split('.')[0]}. ${stepText}` : stepText));
-    status.append(el('small', '', `Смотрите на плитку, пока не заполнится кольцо · точность ≈ ${errorInCells(calibrator.errorP80()).toFixed(1)} клетки`));
-    gt.set(map, true);
+    // одна понятная инструкция на каждом шаге
+    const pieceName = (sq: string | null) => (sq ? `${NAME[ctl.game.get(sq as any)?.type ?? 'p']} ${sq}` : '');
+    let stepText = '';
+    let help = 'Смотрите на плитку справа и держите взгляд, пока не заполнится кольцо. Доска только показывает.';
+    if (ctl.phase === 'piece') {
+      if (flow.step === 'type') stepText = 'Шаг 1. Какой фигурой ходить?';
+      else if (flow.step === 'piece') stepText = `Шаг 2. Какой ${flow.type ? NAME[flow.type].toLowerCase() : ''}? Он подсветится на доске.`;
+      else stepText = `Шаг 3. Куда пойдёт ${pieceName(flow.from)}?`;
+      if (flow.suggest && flow.step === 'type') help = 'Плитка со звёздочкой — совет, какой ход хороший. Можно выбрать любой другой.';
+    } else if (ctl.phase === 'promo') stepText = 'Во что превратить пешку?';
+    else if (ctl.phase === 'confirm') {
+      stepText = `Шаг 4. Сделать ход ${ctl.selected}–${ctl.dest}?`;
+      help = 'Посмотрите на зелёную «Подтвердить». «Назад» — выбрать другую клетку.';
+    } else if (ctl.phase === 'bot') {
+      stepText = 'Чёрные думают…';
+      help = 'Подождите несколько секунд.';
+    } else stepText = ctl.message;
+    const last = ctl.game.history({ verbose: true }).at(-1);
+    const lastText = last && last.color === 'b' && ctl.phase !== 'bot' ? `Чёрные: ${NAME[last.piece].toLowerCase()} на ${last.to}${last.captured ? ' со взятием' : ''}. ` : '';
+    status.replaceChildren(el('div', 'tiles-step', lastText + stepText));
+    status.append(el('small', '', help));
+    gt.set(map, force);
     lastFocus = null;
     highlight(null);
     if (ctl.phase === 'bot' && !botBusy) askBot();
@@ -754,9 +776,23 @@ function showTilesGame() {
     if (move && ctl.phase === 'bot') ctl.applyBotMove(move);
     flow.restart();
     render();
+    askSuggestion();
+  }
+
+  /** Совет для белых: бот быстро ищет хороший ход, плитки к нему отмечаются звёздочкой. */
+  async function askSuggestion() {
+    if (ctl.phase !== 'piece') return;
+    const fen = ctl.game.fen();
+    flow.suggest = null;
+    const m = await askBotMove(fen, 1200);
+    if (m && ctl.game.fen() === fen) {
+      flow.suggest = { from: m.from, to: m.to };
+      render(false); // те же плитки — не сбиваем уже набранное удержание
+    }
   }
 
   render();
+  askSuggestion();
   handler = (s) => {
     banner.hidden = s.t - lastPointT < 1500;
     const fire = gt.step(s);

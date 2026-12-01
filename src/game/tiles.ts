@@ -23,6 +23,8 @@ export interface Tile {
   /** стрелка на доске для плитки хода */
   arrow?: { from: string; to: string };
   primary?: boolean;
+  /** совет: этот вариант ведёт к рекомендуемому ходу */
+  star?: boolean;
 }
 
 export type Step = 'type' | 'piece' | 'move';
@@ -34,6 +36,8 @@ export class TileFlow {
   type: string | null = null;
   from: string | null = null;
   page = 0;
+  /** рекомендуемый ход для подсказки (считает бот за белых) */
+  suggest: { from: string; to: string } | null = null;
   /** какие шаги были пропущены, потому что вариант был один — чтобы «Назад» вёл куда надо */
   private skipped = { type: false, piece: false };
 
@@ -119,7 +123,8 @@ export class TileFlow {
     if (this.step === 'type') {
       return this.types().map((t) => {
         const ps = this.piecesOf(t);
-        return { id: `type:${t}`, label: ps.length > 1 ? PLURAL[t] : NAME[t], sub: ps.length > 1 ? `${ps.length} шт.` : ps[0], glyph: t, squares: ps };
+        const star = !!this.suggest && ps.includes(this.suggest.from);
+        return { id: `type:${t}`, label: ps.length > 1 ? PLURAL[t] : NAME[t], sub: ps.length > 1 ? `${ps.length} шт.` : ps[0], glyph: t, squares: ps, star };
       });
     }
     if (this.step === 'piece' && this.type) {
@@ -129,11 +134,15 @@ export class TileFlow {
         sub: `${this.ctl.legalDests(s).length} ход.`,
         glyph: this.type!,
         squares: [s, ...this.ctl.legalDests(s)],
+        star: this.suggest?.from === s,
       }));
     }
     if (this.step === 'move' && this.from) {
       void g;
-      return this.ctl.legalDests(this.from).sort(bySquare).map((to) => this.moveTile(this.from!, to));
+      return this.ctl
+        .legalDests(this.from)
+        .sort(bySquare)
+        .map((to) => ({ ...this.moveTile(this.from!, to), star: this.suggest?.from === this.from && this.suggest?.to === to }));
     }
     return [];
   }

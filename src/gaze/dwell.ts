@@ -23,6 +23,11 @@ export interface DwellOptions {
   refractoryMs: number;
   /** сколько можно не видеть глаз без потери накопленного */
   graceMs: number;
+  /**
+   * Сколько взгляд должен продержаться на другой цели, прежде чем выделение перейдёт на неё.
+   * Короткие скачки взгляда к соседу не перекрашивают экран и не сбивают кольцо.
+   */
+  switchMs?: number;
 }
 
 export interface DwellFire {
@@ -73,6 +78,8 @@ export class DwellSelector {
   private lastSeen = -Infinity;
   private blockedUntil = 0;
   private targets: Target[] = [];
+  private pendingId: string | null | undefined = undefined;
+  private pendingSince = 0;
 
   constructor(public opts: DwellOptions = { ...DEFAULT_DWELL }) {}
 
@@ -119,9 +126,21 @@ export class DwellSelector {
       return null;
     }
     this.lastSeen = tMs;
-    const id = pickTarget(this.targets, point.x, point.y, this.opts.snapPx, this.current);
-    this.current = id;
-    this.decayAll(dt, id);
+    const raw = pickTarget(this.targets, point.x, point.y, this.opts.snapPx, this.current);
+    const sw = this.opts.switchMs ?? 0;
+    if (raw !== this.current) {
+      if (this.pendingId !== raw) {
+        this.pendingId = raw;
+        this.pendingSince = tMs;
+      }
+      if (tMs - this.pendingSince >= sw) {
+        this.current = raw;
+        this.pendingId = undefined;
+      }
+    } else this.pendingId = undefined;
+    // кольцо растёт, только пока взгляд действительно на выделенной цели; скачок к соседу его не сбрасывает
+    const id = raw === this.current ? this.current : null;
+    this.decayAll(dt, this.current);
     if (!id) return null;
     const v = (this.acc.get(id) ?? 0) + dt;
     this.acc.set(id, v);

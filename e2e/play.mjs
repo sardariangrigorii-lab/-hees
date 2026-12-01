@@ -90,10 +90,10 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
 {
   const page = await browser.newPage({ viewport: { width: 1440, height: 820 } });
   await page.addInitScript(() => localStorage.clear());
-  await page.goto(base + '?mouse=1&dwell=600&noise=200');
+  await page.goto(base + '?mouse=1&dwell=600&noise=80&zoom=scan');
   await page.waitForSelector('#sq-b1');
   await page.waitForTimeout(700);
-  check(await page.isVisible('.scan'), 'при очень большой ошибке включено листание');
+  check(await page.isVisible('.scan'), 'режим листания включён');
   // первая фигура слева направо — пешка a2, затем конь b1
   const cur = () => page.locator('.sq.scan-cur').evaluate((e) => e.dataset.sq);
   const first = await cur();

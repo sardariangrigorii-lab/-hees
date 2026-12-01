@@ -43,7 +43,7 @@ export class Calibrator {
         if (f.length === FEATURE_DIM) this.base.push({ f, x: p.x, y: p.y, w: 1 });
       }
     }
-    if (this.base.length < 20) throw new Error('слишком мало замеров: лицо не было видно');
+    if (this.base.length < 15) throw new Error('слишком мало замеров: лицо не было видно');
     this.refit();
   }
 

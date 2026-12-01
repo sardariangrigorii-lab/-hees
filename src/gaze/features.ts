@@ -79,19 +79,19 @@ export interface FeatureResult {
   features: number[] | null;
 }
 
-export const BLINK_THRESHOLD = 0.5;
+export const BLINK_THRESHOLD = 0.6;
 
 export function extractFeatures(f: FaceFrame): FeatureResult {
   const lm = f.landmarks;
   if (!lm || lm.length < 478) return { status: 'noface', features: null };
-  if ((f.blinkLeft ?? 0) > BLINK_THRESHOLD || (f.blinkRight ?? 0) > BLINK_THRESHOLD) {
-    return { status: 'blink', features: null };
-  }
   const L = measureEye(lm, LM.imgLeftEye, f.width, f.height);
   const R = measureEye(lm, LM.imgRightEye, f.width, f.height);
   if (!L || !R) return { status: 'noface', features: null };
-  // Очень узкий глаз — фактически моргание, даже если blendshapes не сработали
-  if (L.open < 0.08 || R.open < 0.08) return { status: 'blink', features: null };
+  // Моргание: оба признака сразу. Взгляд вниз прикрывает веки и поднимает оценку «моргания»,
+  // поэтому одной оценки MediaPipe мало — нужно ещё и почти сомкнутое веко.
+  const blinkScore = Math.max(f.blinkLeft ?? 0, f.blinkRight ?? 0);
+  const minOpen = Math.min(L.open, R.open);
+  if ((blinkScore > BLINK_THRESHOLD && minOpen < 0.14) || minOpen < 0.04) return { status: 'blink', features: null };
 
   const ix = (L.ix + R.ix) / 2;
   const iy = (L.iy + R.iy) / 2;

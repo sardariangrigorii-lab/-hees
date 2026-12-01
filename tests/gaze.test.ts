@@ -125,6 +125,11 @@ describe('признаки глаза', () => {
     const r = extractFeatures({ landmarks: lm, width: 640, height: 480 });
     expect(r.status).toBe('ok');
     expect(r.features).toHaveLength(FEATURE_DIM);
+    // высокая оценка «моргания» при открытом глазе (взгляд вниз) — кадр годится
+    expect(extractFeatures({ landmarks: lm, width: 640, height: 480, blinkLeft: 0.9 }).status).toBe('ok');
+    // веко почти сомкнуто и оценка высокая — моргание
+    set(LM.imgLeftEye.upper, 0.4, 0.398);
+    set(LM.imgLeftEye.lower, 0.4, 0.402);
     expect(extractFeatures({ landmarks: lm, width: 640, height: 480, blinkLeft: 0.9 }).status).toBe('blink');
     expect(extractFeatures({ landmarks: [], width: 640, height: 480 }).status).toBe('noface');
   });

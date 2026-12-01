@@ -68,13 +68,17 @@ export class Tracker {
   private loop = () => {
     if (!this.running) return;
     const v = this.video as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number };
-    if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(this.process);
+    // на паузе requestVideoFrameCallback не вызывается — тогда проверяем по таймеру и перезапускаем видео
+    if (v.paused) setTimeout(this.process, 100);
+    else if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(this.process);
     else requestAnimationFrame(this.process);
   };
 
   private process = () => {
     if (!this.running || !this.landmarker) return;
     const v = this.video;
+    // браузер мог поставить видео на паузу — запускаем снова
+    if (v.paused && this.stream) v.play().catch(() => {});
     if (v.readyState >= 2 && v.currentTime !== this.lastVideoTime) {
       this.lastVideoTime = v.currentTime;
       const t = performance.now();

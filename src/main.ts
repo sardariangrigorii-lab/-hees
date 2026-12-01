@@ -57,7 +57,19 @@ let handler: ((s: GazeSample) => void) | null = null;
 let lastPointT = 0;
 let cursorVisible = false;
 
+/** счётчики кадров для диагностики: видно, почему калибровка не получилась */
+const stats = { total: 0, ok: 0, blink: 0, noface: 0, times: [] as number[] };
+(window as any).__stats = stats;
+function fps() {
+  const t = stats.times;
+  return t.length > 1 ? ((t.length - 1) * 1000) / (t[t.length - 1] - t[0]) : 0;
+}
+
 function dispatch(s: GazeSample) {
+  stats.total++;
+  stats[s.status]++;
+  stats.times.push(s.t);
+  if (stats.times.length > 30) stats.times.shift();
   if (s.point) lastPointT = s.t;
   if (settings.cursor && cursorVisible && s.point) {
     cursor.hidden = false;
@@ -187,7 +199,9 @@ async function showSetup() {
     console.error(e);
     return;
   }
-  prev.append(tracker.video);
+  showCamera(prev);
+  const diag = el('p', '');
+  s.insertBefore(diag, hint);
 
   let okSince: number | null = null;
   let started = false;
@@ -195,10 +209,12 @@ async function showSetup() {
     if (started) return;
     started = true;
     handler = null;
+    hideCamera();
     runCalibration();
   };
   go.onclick = start;
   handler = (f) => {
+    diag.textContent = `Кадров в секунду: ${fps().toFixed(0)} · камера ${tracker.video.videoWidth}×${tracker.video.videoHeight}`;
     if (f.status === 'ok') {
       okSince ??= f.t;
       const left = Math.ceil((3000 - (f.t - okSince)) / 1000);
@@ -213,6 +229,31 @@ async function showSetup() {
   };
 }
 
+// ---------- видео камеры ----------
+// Видео всегда остаётся в документе: убранный из страницы <video> браузер ставит на паузу,
+// и распознавание перестаёт получать кадры.
+const camWrap = el('div', 'camwrap');
+document.body.append(camWrap);
+let camFollow = 0;
+function showCamera(placeholder: HTMLElement) {
+  if (!tracker) return;
+  if (tracker.video.parentElement !== camWrap) camWrap.append(tracker.video);
+  camWrap.classList.add('show');
+  cancelAnimationFrame(camFollow);
+  const follow = () => {
+    if (!placeholder.isConnected) return hideCamera();
+    const r = placeholder.getBoundingClientRect();
+    Object.assign(camWrap.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+    camFollow = requestAnimationFrame(follow);
+  };
+  follow();
+}
+function hideCamera() {
+  cancelAnimationFrame(camFollow);
+  camWrap.classList.remove('show');
+  camWrap.removeAttribute('style');
+}
+
 // ---------- экран: калибровка ----------
 const CALIB_POINTS: [number, number][] = [
   [0.5, 0.5], [0.06, 0.08], [0.5, 0.08], [0.94, 0.08], [0.94, 0.5],
@@ -220,25 +261,32 @@ const CALIB_POINTS: [number, number][] = [
 ];
 const VALID_POINTS: [number, number][] = [[0.28, 0.3], [0.72, 0.3], [0.72, 0.7], [0.28, 0.7]];
 
-function collect(ms: number): Promise<number[][]> {
+interface PointStats {
+  ok: number;
+  blink: number;
+  noface: number;
+}
+const calibLog: { x: number; y: number; ok: number; blink: number; noface: number }[] = [];
+
+/** Собирает кадры не меньше minMs; если хороших кадров мало (медленная камера), ждёт до maxMs. */
+function collect(minMs: number, maxMs: number, want: number): Promise<{ features: number[][]; st: PointStats }> {
   return new Promise((resolve) => {
     const out: number[][] = [];
-    const end = performance.now() + ms;
+    const st: PointStats = { ok: 0, blink: 0, noface: 0 };
+    const t0 = performance.now();
+    const done = () => {
+      handler = null;
+      resolve({ features: out, st });
+    };
     const mine = (s: GazeSample) => {
+      st[s.status]++;
       if (s.features && s.status === 'ok') out.push(s.features);
-      if (s.t >= end) {
-        handler = null;
-        resolve(out);
-      }
+      const dt = s.t - t0;
+      if ((dt >= minMs && out.length >= want) || dt >= maxMs) done();
     };
     handler = mine;
     // на случай, если кадры не приходят вовсе
-    setTimeout(() => {
-      if (handler === mine) {
-        handler = null;
-        resolve(out);
-      }
-    }, ms + 1500);
+    setTimeout(() => handler === mine && done(), maxMs + 1000);
   });
 }
 
@@ -255,8 +303,9 @@ async function recordPoints(points: [number, number][], dot: HTMLElement, note: 
       note.textContent = attempt ? 'Ещё раз: смотрите на точку' : 'Смотрите на точку';
       await sleep(900);
       dot.classList.add('shrink');
-      const features = await collect(1300);
-      if (features.length >= 8) rec = { x, y, features };
+      const { features, st } = await collect(1300, 3000, 12);
+      calibLog.push({ x: Math.round(x), y: Math.round(y), ...st });
+      if (features.length >= 4) rec = { x, y, features };
     }
     if (rec) recs.push(rec);
   }
@@ -275,11 +324,30 @@ async function runCalibration() {
   dot.style.top = `${innerHeight / 2}px`;
   await sleep(600);
 
+  calibLog.length = 0;
+  const before = stats.total;
   const calib = await recordPoints(CALIB_POINTS, dot, note);
   try {
     calibrator.setCalibration(calib);
   } catch {
-    showMessage('Не получилось записать калибровку: камера почти не видела глаза. Проверьте свет и положение лица.', showSetup);
+    const sum = calibLog.reduce((a, r) => ({ ok: a.ok + r.ok, blink: a.blink + r.blink, noface: a.noface + r.noface }), { ok: 0, blink: 0, noface: 0 });
+    const frames = stats.total - before;
+    const reason =
+      frames === 0
+        ? 'Камера перестала присылать кадры.'
+        : sum.noface > sum.ok + sum.blink
+          ? 'Камера чаще всего не находила лицо.'
+          : sum.blink > sum.ok
+            ? 'Глаза чаще всего определялись как закрытые.'
+            : 'Хороших кадров слишком мало.';
+    (window as any).__calibLog = calibLog;
+    console.info('[calibration failed]', { frames, sum, calibLog, fps: fps() });
+    showMessage(
+      `Калибровка не получилась. ${reason}`,
+      showSetup,
+      `Кадров: ${frames} · с глазами: ${sum.ok} · «закрытые глаза»: ${sum.blink} · без лица: ${sum.noface} · кадров в секунду: ${fps().toFixed(0)}. ` +
+        `Точек записано: ${calib.length} из ${CALIB_POINTS.length}. Сфотографируйте этот экран и пришлите, пожалуйста.`,
+    );
     return;
   }
   smoother.reset();
@@ -289,15 +357,23 @@ async function runCalibration() {
   showResults(medians);
 }
 
-function showMessage(text: string, next: () => void) {
+function showMessage(text: string, next: () => void, details = '') {
   app.replaceChildren();
   const s = el('div', 'screen');
   s.append(el('p', 'big', text));
+  if (details) s.append(el('p', '', details));
   const b = el('button', 'help', 'Ещё раз');
-  b.onclick = next;
+  let gone = false;
+  const go = () => {
+    if (gone) return;
+    gone = true;
+    next();
+  };
+  b.onclick = go;
   s.append(b);
   app.append(s);
-  setTimeout(next, 6000);
+  // без подробностей — сами возвращаемся; с подробностями даём время прочитать
+  setTimeout(go, details ? 30000 : 6000);
 }
 
 // ---------- экран выбора из двух половин ----------

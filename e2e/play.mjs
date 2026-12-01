@@ -96,6 +96,12 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   const text = await page.locator('.screen p.big').innerText();
   check(/Лицо не видно/.test(text), `камера и модель работают, статус: «${text}»`);
   await page.screenshot({ path: out + 'setup.png' });
+  // калибровка: кадры камеры должны продолжать приходить, когда экран настройки сменился
+  const before = await page.evaluate(() => window.__stats.total);
+  await page.click('text=Начать калибровку');
+  await page.waitForTimeout(4000);
+  const after = await page.evaluate(() => window.__stats.total);
+  check(after - before > 20, `во время калибровки кадры идут: ${after - before} за 4 с`);
   check(errors.length === 0, `нет ошибок на странице ${errors.join('; ')}`);
   await page.close();
 }

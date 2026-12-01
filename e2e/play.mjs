@@ -41,7 +41,7 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   const page = await browser.newPage({ viewport: { width: 1440, height: 820 } });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  await page.goto(base + '?mouse=1&dwell=600&zoom=never');
+  await page.goto(base + '?mouse=1&dwell=600&zoom=never&ui=board');
   await page.waitForSelector('#sq-b1');
   await page.waitForTimeout(700);
   await lookAt(page, '#sq-b1', 1100);
@@ -69,7 +69,7 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   const page = await browser.newPage({ viewport: { width: 1440, height: 820 } });
   await page.evaluate(() => {}).catch(() => {});
   await page.addInitScript(() => localStorage.clear());
-  await page.goto(base + '?mouse=1&dwell=600&noise=70');
+  await page.goto(base + '?mouse=1&dwell=600&noise=70&ui=board');
   await page.waitForSelector('#sq-b1');
   await page.waitForTimeout(700);
   check((await page.isVisible('.quads')), 'при большой ошибке показан выбор четверти');
@@ -90,7 +90,7 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
 {
   const page = await browser.newPage({ viewport: { width: 1440, height: 820 } });
   await page.addInitScript(() => localStorage.clear());
-  await page.goto(base + '?mouse=1&dwell=600&noise=80&zoom=scan');
+  await page.goto(base + '?mouse=1&dwell=600&noise=80&zoom=scan&ui=board');
   await page.waitForSelector('#sq-b1');
   await page.waitForTimeout(700);
   check(await page.isVisible('.scan'), 'режим листания включён');
@@ -106,6 +106,37 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   await page.mouse.move(1300, 780);
   await lookAt(page, '#scan-pick', 1300);
   check((await page.evaluate(() => window.__game.dest)) === 'c3', 'листанием выбрана c3');
+  await page.close();
+}
+
+// 2в. Главный режим — плитки; ошибка взгляда 120 px (больше клетки) не мешает
+{
+  const page = await browser.newPage({ viewport: { width: 1440, height: 820 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.addInitScript(() => localStorage.clear());
+  await page.goto(base + '?mouse=1&dwell=700&noise=120');
+  await page.waitForSelector('#tile-type-n');
+  await page.waitForTimeout(800);
+  await lookAt(page, '#tile-type-n', 1500);
+  check(await page.isVisible('#tile-piece-b1'), 'плитка «Конь» открывает выбор коня');
+  await lookAt(page, '#tile-piece-b1', 1500);
+  check(await page.isVisible('#tile-move-c3'), 'плитка «Конь b1» показывает ходы');
+  await page.mouse.move(1100, 300);
+  await page.waitForTimeout(200);
+  await lookAt(page, '#tile-move-c3', 1500);
+  check((await phase(page)) === 'confirm', 'плитка «→ c3» просит подтверждения');
+  await page.screenshot({ path: out + 'tiles-confirm.png' });
+  await lookAt(page, '#tile-back', 1500);
+  check((await phase(page)) === 'piece' && (await page.isVisible('#tile-move-c3')), '«Назад» возвращает к ходам коня');
+  await lookAt(page, '#tile-move-c3', 1500);
+  await lookAt(page, '#tile-confirm', 1500);
+  check((await page.evaluate(() => window.__game.game.get('c3')?.type)) === 'n', 'конь на c3 после «Подтвердить»');
+  await page.waitForFunction(() => window.__game.game.history().length === 2, null, { timeout: 15000 });
+  await page.waitForTimeout(300);
+  check(await page.isVisible('#tile-type-p'), `бот ответил ${await page.evaluate(() => window.__game.game.history()[1])}, снова выбор фигуры`);
+  await page.screenshot({ path: out + 'tiles.png' });
+  check(errors.length === 0, `нет ошибок на странице ${errors.join('; ')}`);
   await page.close();
 }
 

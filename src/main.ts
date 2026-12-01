@@ -9,6 +9,7 @@ import { Tracker } from './gaze/tracker';
 import { SyntheticTracker } from './gaze/synthetic';
 import { FILES, GameController } from './game/controller';
 import { issueUrl } from './report';
+import { TileFlow, type Tile } from './game/tiles';
 
 // ---------- настройки из адреса ----------
 const params = new URLSearchParams(location.search);
@@ -23,6 +24,8 @@ const settings = {
   cursor: params.get('cursor') !== '0',
   // 'head' — управление поворотом головы (точнее), 'eyes' — только глаза
   input: (params.get('input') ?? '') as '' | 'eyes' | 'head',
+  // 'tiles' — выбор хода крупными плитками (по умолчанию), 'board' — прямо на доске
+  ui: (params.get('ui') ?? 'tiles') as 'tiles' | 'board',
 };
 const ASSET_BASE = new URL('./', location.href).href;
 const SAVE_KEY = 'chess-gaze-pgn';
@@ -600,7 +603,175 @@ function getBot() {
   return bot;
 }
 
+function askBotMove(fen: string): Promise<{ from: string; to: string; promotion?: string } | null> {
+  const w = getBot();
+  const id = Math.random();
+  return new Promise((resolve) => {
+    const on = (e: MessageEvent) => {
+      if (e.data.id !== id) return;
+      w.removeEventListener('message', on);
+      resolve(e.data.move);
+    };
+    w.addEventListener('message', on);
+    w.postMessage({ id, fen, level: settings.level });
+  });
+}
+
+// ---------- экран: игра плитками ----------
+function showTilesGame() {
+  cursorVisible = true;
+  app.replaceChildren();
+  const vw = innerWidth, vh = innerHeight;
+  const pad = 16;
+  const S = Math.floor(Math.min(vh - 2 * pad, vw * 0.44) / 8) * 8;
+  const root = el('div', 'game');
+  const viewport = el('div', 'viewport');
+  Object.assign(viewport.style, { left: `${pad}px`, top: `${Math.round((vh - S) / 2)}px`, width: `${S}px`, height: `${S}px` });
+  const { board, squares } = buildBoard(S);
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const arrow = document.createElementNS(svgNS, 'svg');
+  arrow.setAttribute('class', 'arrow');
+  arrow.setAttribute('viewBox', '0 0 8 8');
+  viewport.append(board, arrow);
+  const side = el('div', 'tiles-side');
+  Object.assign(side.style, { left: `${pad + S + 24}px`, top: `${pad}px`, width: `${vw - S - 24 - 2 * pad}px`, height: `${vh - 2 * pad}px` });
+  const status = el('div', 'tiles-status');
+  const grid = el('div', 'tiles-grid');
+  const navRow = el('div', 'tiles-nav');
+  side.append(status, grid, navRow);
+  const banner = el('div', 'banner', 'Не вижу глаз — посмотрите на экран');
+  banner.hidden = true;
+  root.append(viewport, side, banner);
+  app.append(root);
+
+  const ctl = new GameController({ needsZoom: () => false, save: (pgn) => storage.set(SAVE_KEY, pgn) }, storage.get(SAVE_KEY) ?? undefined);
+  const flow = new TileFlow(ctl);
+  (window as any).__game = ctl;
+  (window as any).__flow = flow;
+  const gt = new GazeTargets();
+  gt.sel.opts.snapPx = 40;
+  let tileById = new Map<string, Tile>();
+  let pending: { id: string; x: number; y: number; features: number[][] }[] = [];
+  let botBusy = false;
+  let lastFocus: string | null = null;
+
+  const sqCenter = (sq: string) => [FILES.indexOf(sq[0]) + 0.5, 8 - Number(sq[1]) + 0.5];
+  function drawArrow(a?: { from: string; to: string }) {
+    arrow.replaceChildren();
+    if (!a) return;
+    const [x1, y1] = sqCenter(a.from), [x2, y2] = sqCenter(a.to);
+    const line = document.createElementNS(svgNS, 'line');
+    Object.entries({ x1, y1, x2, y2 }).forEach(([k, v]) => line.setAttribute(k, String(v)));
+    line.setAttribute('class', 'arrow-line');
+    const head = document.createElementNS(svgNS, 'circle');
+    head.setAttribute('cx', String(x2));
+    head.setAttribute('cy', String(y2));
+    head.setAttribute('r', '0.22');
+    head.setAttribute('class', 'arrow-head');
+    arrow.append(line, head);
+  }
+
+  /** Подсветка на доске: что выбрано и на что сейчас смотрит игрок. */
+  function highlight(focus: Tile | null) {
+    const g = ctl.game;
+    const kingSq = g.inCheck() ? g.findPiece({ type: 'k', color: g.turn() })[0] : null;
+    const show = new Set(focus?.squares ?? []);
+    const chosen = new Set<string>([flow.from ?? '', ctl.selected ?? '', ctl.dest ?? ''].filter(Boolean));
+    for (const [name, sq] of squares) {
+      setPiece(sq, g.get(name as any), S / 8);
+      sq.classList.toggle('sel', chosen.has(name));
+      sq.classList.toggle('peek', show.has(name));
+      sq.classList.toggle('last', !!ctl.lastMove && (ctl.lastMove.from === name || ctl.lastMove.to === name));
+      sq.classList.toggle('check', name === kingSq);
+    }
+    const confirmArrow = ctl.phase === 'confirm' && ctl.selected && ctl.dest ? { from: ctl.selected, to: ctl.dest } : undefined;
+    drawArrow(focus?.arrow ?? confirmArrow);
+  }
+
+  const GL: Record<string, string> = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
+  function tileEl(t: Tile, cls: string) {
+    const e = el('div', `tile ${cls} ${t.primary ? 'primary' : ''}`);
+    e.id = `tile-${t.id.replace(':', '-')}`;
+    if (t.glyph) e.append(el('div', 'tile-glyph', GL[t.glyph] + '\uFE0E'));
+    e.append(el('div', 'tile-label', t.label));
+    if (t.sub) e.append(el('div', 'tile-sub', t.sub));
+    e.onclick = () => onActivate(t.id, null);
+    return e;
+  }
+
+  function render() {
+    const { options, nav } = flow.tiles();
+    grid.replaceChildren();
+    navRow.replaceChildren();
+    tileById = new Map();
+    const map = new Map<string, HTMLElement>();
+    for (const t of options) {
+      const e = tileEl(t, 'opt');
+      grid.append(e);
+      map.set(t.id, e);
+      tileById.set(t.id, t);
+    }
+    for (const t of nav) {
+      const e = tileEl(t, 'nav');
+      navRow.append(e);
+      map.set(t.id, e);
+      tileById.set(t.id, t);
+    }
+    grid.dataset.n = String(options.length);
+    navRow.hidden = nav.length === 0;
+    const stepText =
+      ctl.phase === 'piece'
+        ? flow.step === 'type' ? 'Какой фигурой ходить?' : flow.step === 'piece' ? 'Какая именно?' : `Куда пойдёт ${flow.from}?`
+        : ctl.phase === 'promo' ? 'Во что превратить пешку?' : ctl.message;
+    status.replaceChildren(el('div', '', ctl.phase === 'piece' && ctl.message.startsWith('Чёрные') ? `${ctl.message.split('.')[0]}. ${stepText}` : stepText));
+    status.append(el('small', '', `Смотрите на плитку, пока не заполнится кольцо · точность ≈ ${errorInCells(calibrator.errorP80()).toFixed(1)} клетки`));
+    gt.set(map, true);
+    lastFocus = null;
+    highlight(null);
+    if (ctl.phase === 'bot' && !botBusy) askBot();
+  }
+
+  function onActivate(id: string, fire: DwellFire | null) {
+    if (fire && fire.features.length) pending.push({ id, x: fire.center.x, y: fire.center.y, features: fire.features });
+    if (id === 'back') pending = pending.slice(0, -2); // «Назад» и ошибочный выбор перед ним не учим
+    if (id === 'new') pending = [];
+    const { moved } = flow.activate(id);
+    if (id === 'confirm') {
+      for (const p of pending) calibrator.addConfirmed(p.x, p.y, p.features);
+      pending = [];
+    }
+    void moved;
+    render();
+  }
+
+  async function askBot() {
+    botBusy = true;
+    const t0 = performance.now();
+    const move = await askBotMove(ctl.game.fen());
+    const wait = 700 - (performance.now() - t0);
+    if (wait > 0) await sleep(wait);
+    botBusy = false;
+    if (move && ctl.phase === 'bot') ctl.applyBotMove(move);
+    flow.restart();
+    render();
+  }
+
+  render();
+  handler = (s) => {
+    banner.hidden = s.t - lastPointT < 1500;
+    const fire = gt.step(s);
+    const f = gt.sel.focused;
+    if (f !== lastFocus) {
+      lastFocus = f;
+      highlight(f ? tileById.get(f) ?? null : null);
+    }
+    if (fire) onActivate(fire.id, fire);
+  };
+  addEventListener('resize', () => showTilesGame(), { once: true });
+}
+
 function showGame() {
+  if (settings.ui === 'tiles') return showTilesGame();
   cursorVisible = true;
   app.replaceChildren();
   const root = el('div', 'game');

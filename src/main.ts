@@ -59,9 +59,10 @@ const INPUT_KEY = 'chess-gaze-input';
 function inputMode(): 'eyes' | 'head' {
   if (settings.input) return settings.input;
   try {
-    return localStorage.getItem(INPUT_KEY) === 'head' ? 'head' : 'eyes';
+    // по умолчанию голова + глаза: поворот головы камера видит намного точнее
+    return localStorage.getItem(INPUT_KEY) === 'eyes' ? 'eyes' : 'head';
   } catch {
-    return 'eyes';
+    return 'head';
   }
 }
 function setInputMode(m: 'eyes' | 'head') {

@@ -22,6 +22,14 @@ export function trimPoint(rec: PointRecording): number[][] {
 }
 
 const MAX_ADAPT = 160;
+/** сколько точек из 9 нужно записать, чтобы карте можно было верить */
+export const MIN_POINTS = 6;
+
+export class CalibrationError extends Error {
+  constructor(public goodPoints: number) {
+    super(`записано точек: ${goodPoints}`);
+  }
+}
 const ADAPT_WEIGHT = 0.7;
 
 export class Calibrator {
@@ -51,7 +59,15 @@ export class Calibrator {
       samples: trimPoint(p).filter((f) => f.length === FEATURE_DIM).map((f) => ({ f, x: p.x, y: p.y, w: 1 })),
     }));
     this.base = per.flatMap((p) => p.samples);
-    if (this.base.length < 15) throw new Error('слишком мало замеров: лицо не было видно');
+    // карта строится только по точкам со всех сторон экрана: 20 кадров у одной точки — не калибровка
+    const good = per.filter((p) => p.samples.length >= 4);
+    const xs = good.map((p) => p.x), ys = good.map((p) => p.y);
+    const span = (v: number[]) => (v.length ? Math.max(...v) - Math.min(...v) : 0);
+    const allX = span(points.map((p) => p.x)), allY = span(points.map((p) => p.y));
+    if (this.base.length < 15 || good.length < MIN_POINTS || span(xs) < 0.6 * allX || span(ys) < 0.6 * allY) {
+      this.base = [];
+      throw new CalibrationError(good.length);
+    }
     this.selection = selectMap(per, this.mode === 'head' ? HEAD_SETS : FEATURE_SETS);
     this.choice = this.selection.choice;
     this.refit();

@@ -36,7 +36,7 @@ export type Menu = 'main' | 'break' | 'confirm-new';
 /** Действие, которое выполняет сама игра (настройка, перекалибровка и т. п.). */
 export type Action =
   | 'speed' | 'level' | 'hints' | 'size' | 'threats' | 'blink' | 'side'
-  | 'recal' | 'undo' | 'new' | 'level-up' | 'slower' | 'bigger' | 'resume';
+  | 'recal' | 'undo' | 'new' | 'level-up' | 'slower' | 'bigger' | 'resume' | 'retry-bot';
 
 export interface Tile {
   id: string;
@@ -74,6 +74,8 @@ export class TileFlow {
   offerLevelUp = false;
   /** показывать ли совет звёздочкой */
   showStar = true;
+  /** бот не ответил — показать «Повторить» */
+  botFailed = false;
   /** какие шаги были пропущены, потому что вариант был один — чтобы «Назад» вёл куда надо */
   private skipped = { type: false, piece: false };
 
@@ -242,10 +244,14 @@ export class TileFlow {
       const { selected, dest } = this.ctl;
       return {
         options: [{ id: 'confirm', label: 'Подтвердить', sub: `${selected}–${dest}`, squares: [selected!, dest!], arrow: { from: selected!, to: dest! }, primary: true }],
-        nav: [{ id: 'back', label: 'Назад', sub: 'выбрать другой ход', squares: [] }],
+        nav: [{ id: 'back', label: 'Назад', sub: 'выбрать другой ход', squares: [] }, { id: 'pause', label: 'Пауза', squares: [] }],
       };
     }
-    if (ph === 'bot') return { options: [], nav: [] };
+    if (ph === 'bot') {
+      return this.botFailed
+        ? { options: [{ id: 'retry-bot', label: 'Повторить', sub: 'ответ чёрных', squares: [], primary: true }], nav: [] }
+        : { options: [], nav: [] };
+    }
 
     const all = this.options();
     const pages = this.pages();
@@ -258,7 +264,8 @@ export class TileFlow {
     if (ph === 'paused' && this.menu === 'main') nav.push({ id: 'resume', label: 'Продолжить', squares: [], primary: true });
     if (canBack) nav.push({ id: 'back', label: 'Назад', squares: [] });
     if (pages > 1) nav.push({ id: 'more', label: 'Ещё ▶', sub: `стр. ${this.page + 1} из ${pages}`, squares: [] });
-    if (ph === 'piece' && this.step === 'type') nav.push({ id: 'pause', label: 'Пауза', sub: 'настройки', squares: [] });
+    // пауза доступна на каждом шаге выбора хода, даже когда шаги пропущены (ходит только король)
+    if (ph === 'piece' || ph === 'promo') nav.push({ id: 'pause', label: 'Пауза', sub: 'настройки', squares: [] });
     return { options, nav };
   }
 
@@ -276,6 +283,7 @@ export class TileFlow {
       case 'slower':
       case 'bigger':
       case 'recal':
+      case 'retry-bot':
         return { moved: false, action: kind };
       case 'undo':
         this.ctl.undo();
@@ -328,10 +336,11 @@ export class TileFlow {
         this.page = 0;
         return { moved: false };
       case 'resume':
+        // продолжаем с того же шага: выбранная фигура и клетка не теряются
         this.ctl.activate('btn:resume');
         this.menu = 'main';
         this.breakOffer = null;
-        this.restart();
+        this.page = 0;
         return { moved: false, action: 'resume' };
       case 'new':
         if (this.ctl.phase === 'paused') {

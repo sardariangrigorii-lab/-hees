@@ -179,6 +179,38 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   await page.close();
 }
 
+// 2д. Замечания аудита: пауза переживает смену размера окна; бот не ответил — «Повторить»
+{
+  const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.addInitScript(() => localStorage.clear());
+  // поток бота не загружается
+  await page.route('**/*bot.worker*', (r) => r.abort());
+  await page.goto(base + '?mouse=1&dwell=600');
+  await page.waitForSelector('#tile-type-n');
+  await page.mouse.move(200, 400);
+  await page.click('#tile-pause');
+  await page.mouse.move(200, 400);
+  check((await phase(page)) === 'paused', 'пауза включена');
+  await page.setViewportSize({ width: 1365, height: 768 });
+  await page.waitForTimeout(800);
+  check((await phase(page)) === 'paused' && (await page.isVisible('#tile-resume')), 'смена ширины окна не снимает паузу');
+  await page.click('#tile-resume');
+  for (const id of ['#tile-type-n', '#tile-piece-g1', '#tile-move-f3', '#tile-confirm']) {
+    await page.click(id);
+    await page.mouse.move(200, 400);
+  }
+  await page.waitForSelector('#tile-retry-bot', { timeout: 30000 });
+  check(await page.evaluate(() => window.__game.game.get('f3')?.type === 'n'), 'бот не ответил: «Повторить» на экране, ход сохранён');
+  await page.unroute('**/*bot.worker*');
+  await page.click('#tile-retry-bot');
+  await page.waitForFunction(() => window.__game.game.history().length === 2, null, { timeout: 15000 });
+  check(true, `после «Повторить» чёрные ответили: ${await page.evaluate(() => window.__game.game.history()[1])}`);
+  check(errors.length === 0, `нет ошибок на странице ${errors.join('; ')}`);
+  await page.close();
+}
+
 // 3. Настоящий конвейер камеры: модель загружается, кадры обрабатываются (на поддельной камере лица нет)
 {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });

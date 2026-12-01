@@ -179,3 +179,15 @@ describe('признаки глаза', () => {
     expect(extractFeatures({ landmarks: [], width: 640, height: 480 }).status).toBe('noface');
   });
 });
+
+describe('калибровка по одной точке не принимается', () => {
+  it('20 кадров у одной точки — ошибка, а не карта', async () => {
+    const { Calibrator, CalibrationError } = await import('../src/gaze/calibrator');
+    const { FEATURE_DIM } = await import('../src/gaze/features');
+    const c = new Calibrator();
+    const f = () => Array.from({ length: FEATURE_DIM }, () => Math.random() * 0.01);
+    const pts = [{ x: 720, y: 410, features: Array.from({ length: 20 }, f) }];
+    expect(() => c.setCalibration(pts)).toThrow(CalibrationError);
+    expect(c.ready).toBe(false);
+  });
+});

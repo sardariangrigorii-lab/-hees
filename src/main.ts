@@ -1,7 +1,7 @@
 // Точка входа: экраны настройки, калибровки, результатов, игры и проверки точности.
 
 import { Chess } from 'chess.js';
-import { Calibrator, type PointRecording } from './gaze/calibrator';
+import { Calibrator, MIN_POINTS, type PointRecording } from './gaze/calibrator';
 import { DwellSelector, type DwellFire } from './gaze/dwell';
 import { GazeSmoother, type Point } from './gaze/filter';
 import type { FrameStatus } from './gaze/features';
@@ -394,6 +394,18 @@ async function headTest(dot: HTMLElement, note: HTMLElement): Promise<number | n
   return Math.abs(med[0] - med[1]);
 }
 
+/** Словесные названия точек, у которых не набралось кадров: «слева вверху», «в центре»… */
+function missedPoints(points: [number, number][], recs: PointRecording[]): string[] {
+  const name = ([fx, fy]: [number, number]) => {
+    const h = fx < 0.4 ? 'слева' : fx > 0.6 ? 'справа' : '';
+    const v = fy < 0.4 ? 'вверху' : fy > 0.6 ? 'внизу' : '';
+    return h || v ? [h, v].filter(Boolean).join(' ') : 'в центре';
+  };
+  return points
+    .filter(([fx, fy]) => !recs.some((r) => Math.abs(r.x - fx * innerWidth) < 2 && Math.abs(r.y - fy * innerHeight) < 2))
+    .map(name);
+}
+
 async function runCalibration() {
   cursorVisible = false;
   app.replaceChildren();
@@ -439,21 +451,34 @@ async function runCalibration() {
           ? 'Камера чаще всего не находила лицо.'
           : sum.blink > sum.ok
             ? 'Глаза чаще всего определялись как закрытые.'
-            : 'Хороших кадров слишком мало.';
+            : `Записано точек: ${calib.length} из ${CALIB_POINTS.length}, а нужно не меньше ${MIN_POINTS} со всех сторон экрана.`;
+    const missed = missedPoints(CALIB_POINTS, calib);
     (window as any).__calibLog = calibLog;
     console.info('[calibration failed]', { frames, sum, calibLog, fps: fps() });
     showMessage(
       `Калибровка не получилась. ${reason}`,
       showSetup,
       `Кадров: ${frames} · с глазами: ${sum.ok} · «закрытые глаза»: ${sum.blink} · без лица: ${sum.noface} · кадров в секунду: ${fps().toFixed(0)}. ` +
-        `Точек записано: ${calib.length} из ${CALIB_POINTS.length}. Сфотографируйте этот экран и пришлите, пожалуйста.`,
+        `Точек записано: ${calib.length} из ${CALIB_POINTS.length}.` +
+        (missed.length ? ` Камера не увидела глаза у точек: ${missed.join(', ')}.` : '') +
+        ' Проверьте свет и что лицо целиком в кадре, и попробуем ещё раз.',
     );
     return;
   }
   smoother.reset();
   const valid = await recordPoints(VALID_POINTS, dot, note);
   const medians = valid.map((r) => percentile(calibrator.measureError(r), 0.5)).filter((v) => Number.isFinite(v));
-  calibrator.setValidationErrors(medians.length ? medians : [200]);
+  if (medians.length < 2) {
+    // без проверки нельзя сказать, насколько точна карта: не выдумываем ошибку, а предлагаем повтор
+    const missed = missedPoints(VALID_POINTS, valid);
+    showMessage(
+      `Проверка не получилась: измерено проверочных точек ${medians.length} из ${VALID_POINTS.length}.`,
+      runCalibration,
+      `Камера не увидела глаза у точек: ${missed.join(', ')}. Проверьте свет и попробуем ещё раз.`,
+    );
+    return;
+  }
+  calibrator.setValidationErrors(medians);
   // ошибка уже измерена на независимых точках — теперь и они идут в карту
   calibrator.addPoints(valid);
   sessionData.calibration = calib;
@@ -682,35 +707,66 @@ function getBot() {
   return bot;
 }
 
-function askBotMove(fen: string, timeMs?: number): Promise<{ from: string; to: string; promotion?: string } | null> {
-  const w = getBot();
+/**
+ * Запрос к боту в отдельном потоке. Если поток не загрузился, упал или молчит дольше limitMs,
+ * ответ — null (игра покажет «Повторить»), а поток создаётся заново при следующем запросе.
+ */
+function botRequest<T>(msg: Record<string, unknown>, pick: (d: any) => T, limitMs = 25000): Promise<T | null> {
+  let w: Worker;
+  try {
+    w = getBot();
+  } catch {
+    bot = null;
+    return Promise.resolve(null);
+  }
   const id = Math.random();
   return new Promise((resolve) => {
-    const on = (e: MessageEvent) => {
-      if (e.data.id !== id) return;
+    let done = false;
+    const finish = (v: T | null, broken = false) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
       w.removeEventListener('message', on);
-      resolve(e.data.move);
+      w.removeEventListener('error', onErr);
+      if (broken && bot === w) {
+        w.terminate();
+        bot = null;
+      }
+      resolve(v);
     };
+    const on = (e: MessageEvent) => e.data?.id === id && finish(pick(e.data) ?? null);
+    const onErr = () => finish(null, true);
+    const timer = setTimeout(() => finish(null, true), limitMs);
     w.addEventListener('message', on);
-    w.postMessage({ id, fen, level: timeMs ? 2 : botLevel(), timeMs });
+    w.addEventListener('error', onErr);
+    w.postMessage({ id, ...msg });
   });
+}
+
+function askBotMove(fen: string, timeMs?: number): Promise<{ from: string; to: string; promotion?: string } | null> {
+  return botRequest({ fen, level: timeMs ? 2 : botLevel(), timeMs }, (d) => d.move);
 }
 
 function askAnalysis(fen: string, played: { from: string; to: string; promotion?: string }): Promise<Analysis | null> {
-  const w = getBot();
-  const id = Math.random();
-  return new Promise((resolve) => {
-    const on = (e: MessageEvent) => {
-      if (e.data.id !== id) return;
-      w.removeEventListener('message', on);
-      resolve(e.data.analysis ?? null);
-    };
-    w.addEventListener('message', on);
-    w.postMessage({ id, kind: 'analyse', fen, played });
-  });
+  return botRequest({ kind: 'analyse', fen, played }, (d) => d.analysis);
 }
 
 // ---------- экран: игра плитками ----------
+interface TilesSession {
+  ctl: GameController;
+  flow: TileFlow;
+  botLine: string;
+  botArrow: { from: string; to: string } | null;
+  coachLine: string;
+  wasOver: boolean;
+  botBusy: boolean;
+  /** ответ бота не пришёл: показывается плитка «Повторить» */
+  botFailed: boolean;
+  /** номер текущего экрана: старые обработчики после перерисовки не трогают новый экран */
+  gen: number;
+  render: (force?: boolean) => void;
+}
+let tilesSession: TilesSession | null = null;
 // время игры без перерыва и отметка, когда последний раз предлагали отдых, живут между перерисовками экрана
 const play = { activeMs: 0, lastOffer: -Infinity, grades: [] as Grade[] };
 
@@ -740,8 +796,26 @@ function showTilesGame() {
   root.append(viewport, side, banner);
   app.append(root);
 
-  const ctl = new GameController({ needsZoom: () => false, save: (pgn) => storage.set(SAVE_KEY, pgn) }, storage.get(SAVE_KEY) ?? undefined);
-  const flow = new TileFlow(ctl);
+  // партия и шаг выбора переживают перерисовку экрана (смена размера окна, перекалибровку):
+  // пауза не снимается сама, выбранная фигура не теряется
+  if (!tilesSession) {
+    const c = new GameController({ needsZoom: () => false, save: (pgn) => storage.set(SAVE_KEY, pgn) }, storage.get(SAVE_KEY) ?? undefined);
+    tilesSession = {
+      ctl: c,
+      flow: new TileFlow(c),
+      botLine: '',
+      botArrow: c.lastMove && c.game.turn() === 'w' ? c.lastMove : null,
+      coachLine: '',
+      wasOver: c.phase === 'over',
+      botBusy: false,
+      botFailed: false,
+      gen: 0,
+      render: () => {},
+    };
+  }
+  const T = tilesSession;
+  const gen = ++T.gen;
+  const { ctl, flow } = T;
   flow.perPage = profile.size;
   (window as any).__game = ctl;
   (window as any).__flow = flow;
@@ -759,13 +833,8 @@ function showTilesGame() {
   gt.sel.setIdle([{ x: vr.left + 20, y: vr.top + 20, w: vr.width - 40, h: vr.height - 40 }]);
   let tileById = new Map<string, Tile>();
   let pending: { id: string; x: number; y: number; features: number[][] }[] = [];
-  let botBusy = false;
   let lastFocus: string | null = null;
   /** что сделали чёрные — словами и стрелкой, пока игрок не начал выбирать */
-  let botLine = '';
-  let botArrow: { from: string; to: string } | null = ctl.lastMove && ctl.game.turn() === 'w' ? ctl.lastMove : null;
-  let coachLine = '';
-  let wasOver = ctl.phase === 'over';
 
   function labels() {
     flow.labels = {
@@ -818,7 +887,7 @@ function showTilesGame() {
     const untouched = ctl.phase === 'piece' && flow.step === 'type' && !flow.from;
     if (focus?.arrow) drawArrow(focus.arrow);
     else if (confirmArrow) drawArrow(confirmArrow);
-    else drawArrow(untouched && botArrow ? botArrow : undefined, 'bot');
+    else drawArrow(untouched && T.botArrow ? T.botArrow : undefined, 'bot');
   }
 
   const GL: Record<string, string> = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
@@ -856,8 +925,8 @@ function showTilesGame() {
       step = `Шаг 4. Сделать ход ${ctl.selected}–${ctl.dest}?`;
       help = 'Посмотрите на зелёную «Подтвердить». «Назад» — выбрать другую клетку.';
     } else if (ph === 'bot') {
-      step = 'Чёрные думают…';
-      help = 'Подождите несколько секунд.';
+      step = T.botFailed ? 'Чёрные не ответили — сбой программы.' : 'Чёрные думают…';
+      help = T.botFailed ? 'Ваш ход сохранён. Посмотрите на «Повторить», и чёрные походят.' : 'Подождите несколько секунд.';
     } else if (ph === 'paused') {
       if (flow.menu === 'break') {
         const r = flow.breakOffer?.reason;
@@ -918,8 +987,8 @@ function showTilesGame() {
     status.replaceChildren();
     // что сделал соперник и что под боем — до первого выбора игрока
     if (ctl.phase === 'piece' && flow.step === 'type') {
-      if (botLine) status.append(el('div', 'tiles-news', botLine));
-      if (coachLine) status.append(el('div', 'tiles-coach', coachLine));
+      if (T.botLine) status.append(el('div', 'tiles-news', T.botLine));
+      if (T.coachLine) status.append(el('div', 'tiles-coach', T.coachLine));
       const tt = threatText(threats());
       if (tt) status.append(el('div', 'tiles-threat', tt));
     }
@@ -927,14 +996,14 @@ function showTilesGame() {
     gt.set(map, force);
     lastFocus = null;
     highlight(null);
-    if (ctl.phase === 'bot' && !botBusy) askBot();
+    if (ctl.phase === 'bot' && !T.botBusy && !T.botFailed) askBot();
     checkOver();
   }
 
   /** Партия закончилась: запись в историю и предложение бота сильнее. */
   function checkOver() {
     const over = ctl.phase === 'over';
-    if (over && !wasOver) {
+    if (over && !T.wasOver) {
       const g = ctl.game;
       const result = g.isCheckmate() ? (g.turn() === 'b' ? 'win' : 'loss') : 'draw';
       const gr = play.grades;
@@ -948,19 +1017,19 @@ function showTilesGame() {
         mistakes: gr.filter((x) => x === 'mistake').length,
       });
       flow.offerLevelUp = botLevel() < 3 && winStreak(loadHistory(), botLevel()) >= 3;
-      wasOver = true;
+      T.wasOver = true;
       render();
       return;
     }
-    if (!over) wasOver = false;
+    if (!over) T.wasOver = false;
   }
 
   function newGameReset() {
-    botLine = coachLine = '';
-    botArrow = null;
+    T.botLine = T.coachLine = '';
+    T.botArrow = null;
     play.grades = [];
     flow.offerLevelUp = false;
-    wasOver = false;
+    T.wasOver = false;
   }
 
   function onActivate(id: string, fire: DwellFire | null) {
@@ -974,9 +1043,9 @@ function showTilesGame() {
     if (id === 'confirm' && before) {
       for (const p of pending) calibrator.addConfirmed(p.x, p.y, p.features);
       pending = [];
-      botLine = '';
-      botArrow = null;
-      coachLine = '';
+      T.botLine = '';
+      T.botArrow = null;
+      T.coachLine = '';
       if (profile.hints === 'coach') coachMove(before);
     }
     switch (action) {
@@ -1036,14 +1105,17 @@ function showTilesGame() {
       case 'recal':
         handler = null;
         return runCalibration();
+      case 'retry-bot':
+        T.botFailed = flow.botFailed = false;
+        break;
       case 'new':
         newGameReset();
         break;
       case 'undo':
-        botLine = coachLine = '';
-        botArrow = null;
+        T.botLine = T.coachLine = '';
+        T.botArrow = null;
         flow.offerLevelUp = false;
-        wasOver = false;
+        T.wasOver = false;
         break;
       case 'resume':
         play.lastOffer = performance.now();
@@ -1061,26 +1133,30 @@ function showTilesGame() {
     if (!a) return;
     const g = grade(a.lossCp);
     play.grades.push(g);
-    coachLine = `Ваш ход ${sanRu(san)} — ${coachText(g, a.bestSan, san, a.bestCaptured)}`;
-    if (ctl.phase === 'piece' && flow.step === 'type') render(false);
+    T.coachLine = `Ваш ход ${sanRu(san)} — ${coachText(g, a.bestSan, san, a.bestCaptured)}`;
+    if (ctl.phase === 'piece' && flow.step === 'type') T.render(false);
   }
 
   async function askBot() {
-    botBusy = true;
+    T.botBusy = true;
     const t0 = performance.now();
     const move = await askBotMove(ctl.game.fen());
     const wait = 700 - (performance.now() - t0);
     if (wait > 0) await sleep(wait);
-    botBusy = false;
-    if (move && ctl.phase === 'bot') {
-      ctl.applyBotMove(move);
-      const last = ctl.game.history({ verbose: true }).at(-1)!;
-      botLine = describeMove(ctl.game, last);
-      botArrow = { from: last.from, to: last.to };
+    T.botBusy = false;
+    if (ctl.phase !== 'bot') return T.render();
+    if (!move) {
+      // бот не ответил: ход игрока уже сохранён, предлагаем повторить
+      T.botFailed = flow.botFailed = true;
+      return T.render();
     }
+    ctl.applyBotMove(move);
+    const last = ctl.game.history({ verbose: true }).at(-1)!;
+    T.botLine = describeMove(ctl.game, last);
+    T.botArrow = { from: last.from, to: last.to };
     flow.restart();
-    if (ctl.phase === 'piece') maybeBreak();
-    render();
+    if ((ctl.phase as string) === 'piece') maybeBreak();
+    T.render();
     askSuggestion();
   }
 
@@ -1092,7 +1168,7 @@ function showTilesGame() {
     const m = await askBotMove(fen, 1200);
     if (m && ctl.game.fen() === fen) {
       flow.suggest = { from: m.from, to: m.to };
-      if (ctl.phase === 'piece') render(false); // те же плитки — не сбиваем уже набранное удержание
+      if (ctl.phase === 'piece') T.render(false); // те же плитки — не сбиваем уже набранное удержание
     }
   }
 
@@ -1181,7 +1257,10 @@ function showTilesGame() {
       onActivate(fire.id, fire);
     }
   };
-  addEventListener('resize', () => handler && showTilesGame(), { once: true });
+  T.render = render;
+  // смена размера окна перестраивает экран, но партия, шаг и пауза сохраняются;
+  // если уже открыт другой экран (калибровка), ничего не делаем
+  addEventListener('resize', () => gen === T.gen && root.isConnected && showTilesGame(), { once: true });
 }
 
 function showGame() {

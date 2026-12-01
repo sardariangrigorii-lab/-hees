@@ -148,3 +148,41 @@ describe('одно долгое смотрение не делает два вы
     expect(again?.id).toBe('confirm');
   });
 });
+
+describe('проверка аудита', () => {
+  it('ходит только король — пауза всё равно есть', () => {
+    const { flow } = make('[FEN "4k3/8/8/8/8/8/3p4/4K3 w - - 0 1"]\n[SetUp "1"]\n\n*');
+    expect(flow.step).toBe('move');
+    expect(nav(flow)).toContain('pause');
+  });
+
+  it('пауза на любом шаге: после «Продолжить» тот же шаг и та же фигура', () => {
+    const { ctl, flow } = make();
+    flow.activate('type:n');
+    flow.activate('piece:g1');
+    flow.activate('pause');
+    expect(ctl.phase).toBe('paused');
+    flow.activate('resume');
+    expect(flow.step).toBe('move');
+    expect(ids(flow)).toContain('move:f3');
+    flow.activate('move:f3');
+    expect(nav(flow)).toContain('pause');
+    flow.activate('pause');
+    flow.activate('resume');
+    expect(ctl.phase).toBe('confirm');
+    expect(flow.tiles().options[0].id).toBe('confirm');
+  });
+
+  it('бот не ответил — плитка «Повторить», ход игрока на месте', () => {
+    const { ctl, flow } = make();
+    flow.activate('type:n');
+    flow.activate('piece:g1');
+    flow.activate('move:f3');
+    flow.activate('confirm');
+    expect(ctl.phase).toBe('bot');
+    flow.botFailed = true;
+    expect(ids(flow)).toEqual(['retry-bot']);
+    expect(flow.activate('retry-bot').action).toBe('retry-bot');
+    expect(ctl.game.get('f3')?.type).toBe('n');
+  });
+});

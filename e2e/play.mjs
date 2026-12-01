@@ -86,6 +86,29 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   await page.close();
 }
 
+// 2б. Очень большая ошибка: выбор листанием тремя широкими зонами
+{
+  const page = await browser.newPage({ viewport: { width: 1440, height: 820 } });
+  await page.addInitScript(() => localStorage.clear());
+  await page.goto(base + '?mouse=1&dwell=600&noise=200');
+  await page.waitForSelector('#sq-b1');
+  await page.waitForTimeout(700);
+  check(await page.isVisible('.scan'), 'при очень большой ошибке включено листание');
+  // первая фигура слева направо — пешка a2, затем конь b1
+  const cur = () => page.locator('.sq.scan-cur').evaluate((e) => e.dataset.sq);
+  const first = await cur();
+  for (let i = 0; i < 8 && (await cur()) !== 'b1'; i++) await lookAt(page, '#scan-next', 1300);
+  check((await cur()) === 'b1', `листание дошло до коня b1 (начало: ${first})`);
+  await page.screenshot({ path: out + 'scan.png' });
+  await lookAt(page, '#scan-pick', 1300);
+  check((await phase(page)) === 'dest', '«Выбрать» выбирает коня');
+  for (let i = 0; i < 4 && (await cur()) !== 'c3'; i++) await lookAt(page, '#scan-next', 1300);
+  await page.mouse.move(1300, 780);
+  await lookAt(page, '#scan-pick', 1300);
+  check((await page.evaluate(() => window.__game.dest)) === 'c3', 'листанием выбрана c3');
+  await page.close();
+}
+
 // 3. Настоящий конвейер камеры: модель загружается, кадры обрабатываются (на поддельной камере лица нет)
 {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });

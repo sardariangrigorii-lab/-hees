@@ -17,7 +17,7 @@ const settings = {
   noise: num('noise', 0), // отладка: искусственная ошибка мыши, px
   dwellMs: num('dwell', 1000),
   level: Math.min(3, Math.max(1, num('level', 2))) as 1 | 2 | 3,
-  zoom: (params.get('zoom') ?? 'auto') as 'auto' | 'always' | 'never',
+  zoom: (params.get('zoom') ?? 'auto') as 'auto' | 'always' | 'never' | 'scan',
   test: params.get('test'), // 'accuracy' — экран проверки точности
   cursor: params.get('cursor') !== '0',
 };
@@ -404,9 +404,22 @@ function halvesScreen(summaryHtml: string, left: [string, string], right: [strin
   };
 }
 
+/**
+ * Режим листания: когда ошибки не хватает даже для увеличенной четверти, фигуры и ходы
+ * выбираются по очереди тремя широкими зонами «◀ / Выбрать / ▶». Нужен только взгляд влево-вправо.
+ * Идея взята из режима «влево / вправо» прежнего проекта.
+ */
+function useScan(): boolean {
+  if (settings.zoom === 'scan') return true;
+  if (settings.zoom !== 'auto') return false;
+  // клетка в увеличенной четверти — S/4; если ошибка больше её, увеличение не спасёт
+  return calibrator.errorP80() > gameLayout().S / 4;
+}
+
 function modeText() {
   const p80 = calibrator.errorP80();
   const cell = gameLayout().cell;
+  if (useScan()) return 'Выбор листанием: смотрите влево и вправо, чтобы перебрать фигуры, и в середину, чтобы выбрать.';
   return p80 < cell * 0.9 ? 'Прямой выбор клеток.' : 'Выбор в два шага: сначала четверть доски, потом клетка.';
 }
 
@@ -494,7 +507,18 @@ function showGame() {
     quadsEl.append(d);
     return d;
   });
-  viewport.append(board, quadsEl);
+  const scanEl = el('div', 'scan');
+  const scanZones = new Map<string, HTMLElement>();
+  for (const [id, label] of [['prev', '◀'], ['pick', 'Выбрать'], ['next', '▶']]) {
+    const z = el('div', `scan-zone scan-${id}`, label);
+    z.id = `scan-${id}`;
+    z.onclick = () => onActivate(`scan:${id}`, null);
+    scanEl.append(z);
+    scanZones.set(id, z);
+  }
+  let scanIndex = 0;
+  let scanKey = '';
+  viewport.append(board, quadsEl, scanEl);
   const panel = el('div', 'panel');
   const status = el('div', 'status');
   const buttons = el('div', 'buttons');
@@ -505,6 +529,7 @@ function showGame() {
   app.append(root);
 
   const needsZoom = (cands: string[]) => {
+    if (useScan()) return false;
     if (settings.zoom === 'always') return cands.length > 1;
     if (settings.zoom === 'never' || cands.length < 2) return false;
     const pts = cands.map((s) => [FILES.indexOf(s[0]), Number(s[1])]);
@@ -541,7 +566,20 @@ function showGame() {
       board.style.transform = `translate(${-qx * L.S}px, ${-qy * L.S}px) scale(2)`;
     } else board.style.transform = '';
 
-    const targets = ctl.targets();
+    // листание: кандидаты слева направо, текущий подсвечен
+    const scanning = useScan() && (ctl.phase === 'piece' || ctl.phase === 'dest');
+    const cands = scanning
+      ? ctl.candidateSquares().sort((a, b) => FILES.indexOf(a[0]) - FILES.indexOf(b[0]) || Number(b[1]) - Number(a[1]))
+      : [];
+    const key = `${ctl.phase}:${ctl.selected}:${cands.join(',')}`;
+    if (key !== scanKey) {
+      scanKey = key;
+      scanIndex = 0;
+    }
+    if (cands.length) scanIndex = ((scanIndex % cands.length) + cands.length) % cands.length;
+    const scanSq = cands[scanIndex] ?? null;
+    let targets = ctl.targets();
+    if (scanning) targets = ['scan:prev', 'scan:pick', 'scan:next', ...targets.filter((t) => t.startsWith('btn:'))];
     const tset = new Set(targets);
     const dests = ctl.phase === 'dest' && ctl.selected ? new Set(ctl.legalDests(ctl.selected)) : new Set<string>();
     const kingSq = g.inCheck() ? g.findPiece({ type: 'k', color: g.turn() })[0] : null;
@@ -554,7 +592,9 @@ function showGame() {
       sq.classList.toggle('target', tset.has(`sq:${name}`));
       sq.classList.toggle('last', !!ctl.lastMove && (ctl.lastMove.from === name || ctl.lastMove.to === name));
       sq.classList.toggle('check', name === kingSq);
+      sq.classList.toggle('scan-cur', name === scanSq);
     }
+    scanEl.hidden = !scanning;
     void scale;
     quadsEl.hidden = mode !== 'pick-quadrant';
     quads.forEach((q, i) => {
@@ -572,8 +612,9 @@ function showGame() {
       buttons.append(e);
       btnEls.set(b, e);
     }
-    const hint =
-      mode === 'pick-quadrant' ? 'Посмотрите на четверть доски с нужной клеткой.' : zoomed ? 'Увеличено. Посмотрите на клетку.' : '';
+    const hint = scanning
+      ? `Листание: ◀ и ▶ перебирают ${ctl.phase === 'piece' ? 'фигуры' : 'ходы'}, «Выбрать» — ${scanSq}.`
+      : mode === 'pick-quadrant' ? 'Посмотрите на четверть доски с нужной клеткой.' : zoomed ? 'Увеличено. Посмотрите на клетку.' : '';
     status.innerHTML = '';
     status.append(ctl.message);
     if (hint) status.append(el('small', '', hint));
@@ -585,6 +626,7 @@ function showGame() {
       const [k, v] = t.split(':');
       if (k === 'sq') map.set(t, squares.get(v)!);
       else if (k === 'quad') map.set(t, quads[Number(v)]);
+      else if (k === 'scan') map.set(t, scanZones.get(v)!);
       else map.set(t, btnEls.get(v)!);
     }
     const cellNow = L.cell * scale;
@@ -595,6 +637,19 @@ function showGame() {
   }
 
   function onActivate(id: string, fire: DwellFire | null) {
+    if (id.startsWith('scan:')) {
+      const v = id.slice(5);
+      if (fire && fire.features.length) pending.push({ kind: id, x: fire.center.x, y: fire.center.y, features: fire.features });
+      if (v === 'prev') scanIndex--;
+      else if (v === 'next') scanIndex++;
+      else {
+        const cands = ctl.candidateSquares().sort((a, b) => FILES.indexOf(a[0]) - FILES.indexOf(b[0]) || Number(b[1]) - Number(a[1]));
+        const sq = cands[((scanIndex % cands.length) + cands.length) % cands.length];
+        if (sq) return onActivate(`sq:${sq}`, null);
+      }
+      render();
+      return;
+    }
     if (fire && fire.features.length && (id.startsWith('sq:') || id.startsWith('btn:'))) {
       pending.push({ kind: id, x: fire.center.x, y: fire.center.y, features: fire.features });
     }

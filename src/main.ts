@@ -1,0 +1,655 @@
+// Точка входа: экраны настройки, калибровки, результатов, игры и проверки точности.
+
+import { Calibrator, type PointRecording } from './gaze/calibrator';
+import { DwellSelector, type DwellFire } from './gaze/dwell';
+import { GazeSmoother, type Point } from './gaze/filter';
+import type { FrameStatus } from './gaze/features';
+import { percentile } from './gaze/regression';
+import { Tracker } from './gaze/tracker';
+import { SyntheticTracker } from './gaze/synthetic';
+import { FILES, GameController } from './game/controller';
+
+// ---------- настройки из адреса ----------
+const params = new URLSearchParams(location.search);
+const num = (k: string, d: number) => (params.has(k) && !Number.isNaN(Number(params.get(k))) ? Number(params.get(k)) : d);
+const settings = {
+  mouse: params.has('mouse'), // отладка: мышь вместо глаз
+  noise: num('noise', 0), // отладка: искусственная ошибка мыши, px
+  dwellMs: num('dwell', 1000),
+  level: Math.min(3, Math.max(1, num('level', 2))) as 1 | 2 | 3,
+  zoom: (params.get('zoom') ?? 'auto') as 'auto' | 'always' | 'never',
+  test: params.get('test'), // 'accuracy' — экран проверки точности
+  cursor: params.get('cursor') !== '0',
+};
+const ASSET_BASE = new URL('./', location.href).href;
+const SAVE_KEY = 'chess-gaze-pgn';
+
+const app = document.getElementById('app')!;
+const cursor = document.getElementById('cursor')!;
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const storage = {
+  get(k: string) {
+    try { return localStorage.getItem(k); } catch { return null; }
+  },
+  set(k: string, v: string) {
+    try { localStorage.setItem(k, v); } catch { /* приватный режим */ }
+  },
+};
+
+// ---------- поток взгляда ----------
+interface GazeSample {
+  t: number;
+  point: Point | null;
+  features: number[] | null;
+  status: FrameStatus;
+}
+
+const calibrator = new Calibrator();
+const smoother = new GazeSmoother();
+let handler: ((s: GazeSample) => void) | null = null;
+let lastPointT = 0;
+let cursorVisible = false;
+
+function dispatch(s: GazeSample) {
+  if (s.point) lastPointT = s.t;
+  if (settings.cursor && cursorVisible && s.point) {
+    cursor.hidden = false;
+    cursor.style.left = `${s.point.x}px`;
+    cursor.style.top = `${s.point.y}px`;
+    cursor.classList.remove('lost');
+  } else if (!s.point) cursor.classList.add('lost');
+  if (!cursorVisible) cursor.hidden = true;
+  handler?.(s);
+}
+
+const tracker = settings.mouse ? null : params.has('synthetic') ? (new SyntheticTracker() as unknown as Tracker) : new Tracker();
+if (tracker) {
+  tracker.onFrame((f) => {
+    let point: Point | null = null;
+    if (f.features && calibrator.ready) {
+      const p = calibrator.predict(f.features)!;
+      point = smoother.push(p, f.t);
+    }
+    dispatch({ t: f.t, point, features: f.features, status: f.status });
+  });
+  document.addEventListener('visibilitychange', async () => {
+    // скрытая вкладка — камера выключается; при возвращении включается снова
+    if (document.hidden) tracker.stop();
+    else if (!tracker.active && cameraWanted) {
+      try { await tracker.startCamera(); } catch { /* покажется при следующем кадре */ }
+    }
+  });
+}
+let cameraWanted = false;
+
+function gaussian() {
+  return Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+}
+
+if (settings.mouse) {
+  let mouse: Point | null = null;
+  window.addEventListener('mousemove', (e: MouseEvent) => (mouse = { x: e.clientX, y: e.clientY }));
+  addEventListener('mouseleave', () => (mouse = null));
+  setInterval(() => {
+    const t = performance.now();
+    const p = mouse ? { x: mouse.x + gaussian() * settings.noise, y: mouse.y + gaussian() * settings.noise } : null;
+    dispatch({ t, point: p ? smoother.push(p, t) : null, features: null, status: p ? 'ok' : 'noface' });
+  }, 33);
+  calibrator.setValidationErrors([settings.noise * 1.2 + 15]);
+}
+
+// ---------- цели с удержанием ----------
+class GazeTargets {
+  sel = new DwellSelector({ dwellMs: settings.dwellMs, snapPx: 120, refractoryMs: 600, graceMs: 400 });
+  private els = new Map<string, HTMLElement>();
+  private key = '';
+
+  /** Задать цели. Если набор не изменился, накопленное удержание сохраняется. */
+  set(els: Map<string, HTMLElement>, force = false) {
+    const key = [...els.keys()].join('|');
+    for (const [id, e] of this.els) if (!els.has(id) || els.get(id) !== e) this.clear(e);
+    this.els = els;
+    if (key !== this.key || force) this.sel.reset(performance.now(), true);
+    this.key = key;
+  }
+
+  private clear(e: HTMLElement) {
+    e.classList.remove('dwelling', 'focus');
+    e.style.removeProperty('--p');
+  }
+
+  step(s: GazeSample): DwellFire | null {
+    const targets = [...this.els].map(([id, e]) => {
+      const r = e.getBoundingClientRect();
+      return { id, rect: { x: r.left, y: r.top, w: r.width, h: r.height } };
+    });
+    this.sel.setTargets(targets);
+    const fire = this.sel.update(s.t, s.point, s.features);
+    for (const [id, e] of this.els) {
+      const p = this.sel.progress(id);
+      e.classList.toggle('dwelling', p > 0.03);
+      e.style.setProperty('--p', p.toFixed(3));
+      e.classList.toggle('focus', this.sel.focused === id);
+    }
+    return fire;
+  }
+}
+
+// ---------- геометрия игрового экрана ----------
+function gameLayout() {
+  const vw = innerWidth, vh = innerHeight;
+  const panelW = Math.round(Math.max(240, Math.min(420, vw * 0.28)));
+  const S = Math.floor(Math.min(vh - 32, vw - panelW - 56) / 8) * 8;
+  const total = S + 24 + panelW;
+  const left = Math.max(16, Math.round((vw - total) / 2));
+  return { S, cell: S / 8, boardX: left, boardY: Math.round((vh - S) / 2), panelX: left + S + 24, panelW, vh };
+}
+
+function errorInCells(px: number) {
+  return px / gameLayout().cell;
+}
+
+// ---------- экран: подготовка камеры ----------
+async function showSetup() {
+  cursorVisible = false;
+  handler = null;
+  app.replaceChildren();
+  const s = el('div', 'screen');
+  const h = el('h1', '', 'Шахматы взглядом');
+  const p = el('p', 'big', 'Загружаем распознавание лица…');
+  const hint = el('p', '', 'Сядьте прямо, лицо примерно в 50–70 см от экрана, свет спереди. Во время игры старайтесь не двигать головой.');
+  const prev = el('div', 'preview');
+  const row = el('div');
+  const go = el('button', 'help', 'Начать калибровку');
+  const fs = el('button', 'help', 'На весь экран');
+  row.append(go, ' ', fs);
+  s.append(h, p, prev, hint, row);
+  app.append(s);
+  fs.onclick = () => document.documentElement.requestFullscreen?.().catch(() => {});
+
+  try {
+    if (!tracker) throw new Error('нет трекера');
+    if (!tracker.active) {
+      await tracker.init(ASSET_BASE);
+      p.textContent = 'Разрешите доступ к камере.';
+      cameraWanted = true;
+      await tracker.startCamera();
+    }
+  } catch (e) {
+    p.textContent = 'Не удалось включить камеру. Проверьте разрешение для этого сайта в настройках браузера и обновите страницу.';
+    console.error(e);
+    return;
+  }
+  prev.append(tracker.video);
+
+  let okSince: number | null = null;
+  let started = false;
+  const start = () => {
+    if (started) return;
+    started = true;
+    handler = null;
+    runCalibration();
+  };
+  go.onclick = start;
+  handler = (f) => {
+    if (f.status === 'ok') {
+      okSince ??= f.t;
+      const left = Math.ceil((3000 - (f.t - okSince)) / 1000);
+      prev.classList.add('ok');
+      p.textContent = left > 0 ? `Глаза видно. Калибровка начнётся через ${left}…` : 'Начинаем.';
+      if (f.t - okSince >= 3000) start();
+    } else {
+      okSince = null;
+      prev.classList.remove('ok');
+      p.textContent = f.status === 'blink' ? 'Глаза закрыты или прищурены. Откройте глаза.' : 'Лицо не видно. Посмотрите в камеру.';
+    }
+  };
+}
+
+// ---------- экран: калибровка ----------
+const CALIB_POINTS: [number, number][] = [
+  [0.5, 0.5], [0.06, 0.08], [0.5, 0.08], [0.94, 0.08], [0.94, 0.5],
+  [0.94, 0.92], [0.5, 0.92], [0.06, 0.92], [0.06, 0.5],
+];
+const VALID_POINTS: [number, number][] = [[0.28, 0.3], [0.72, 0.3], [0.72, 0.7], [0.28, 0.7]];
+
+function collect(ms: number): Promise<number[][]> {
+  return new Promise((resolve) => {
+    const out: number[][] = [];
+    const end = performance.now() + ms;
+    const mine = (s: GazeSample) => {
+      if (s.features && s.status === 'ok') out.push(s.features);
+      if (s.t >= end) {
+        handler = null;
+        resolve(out);
+      }
+    };
+    handler = mine;
+    // на случай, если кадры не приходят вовсе
+    setTimeout(() => {
+      if (handler === mine) {
+        handler = null;
+        resolve(out);
+      }
+    }, ms + 1500);
+  });
+}
+
+async function recordPoints(points: [number, number][], dot: HTMLElement, note: HTMLElement): Promise<PointRecording[]> {
+  const recs: PointRecording[] = [];
+  for (const [fx, fy] of points) {
+    let rec: PointRecording | null = null;
+    // одна точка — не больше двух попыток, без бесконечных повторов
+    for (let attempt = 0; attempt < 2 && !rec; attempt++) {
+      const x = fx * innerWidth, y = fy * innerHeight;
+      dot.classList.remove('shrink');
+      dot.style.left = `${x}px`;
+      dot.style.top = `${y}px`;
+      note.textContent = attempt ? 'Ещё раз: смотрите на точку' : 'Смотрите на точку';
+      await sleep(900);
+      dot.classList.add('shrink');
+      const features = await collect(1300);
+      if (features.length >= 8) rec = { x, y, features };
+    }
+    if (rec) recs.push(rec);
+  }
+  return recs;
+}
+
+async function runCalibration() {
+  cursorVisible = false;
+  app.replaceChildren();
+  const c = el('div', 'calib');
+  const dot = el('div', 'calib-dot');
+  const note = el('div', 'calib-note', 'Смотрите на точку');
+  c.append(dot, note);
+  app.append(c);
+  dot.style.left = `${innerWidth / 2}px`;
+  dot.style.top = `${innerHeight / 2}px`;
+  await sleep(600);
+
+  const calib = await recordPoints(CALIB_POINTS, dot, note);
+  try {
+    calibrator.setCalibration(calib);
+  } catch {
+    showMessage('Не получилось записать калибровку: камера почти не видела глаза. Проверьте свет и положение лица.', showSetup);
+    return;
+  }
+  smoother.reset();
+  const valid = await recordPoints(VALID_POINTS, dot, note);
+  const medians = valid.map((r) => percentile(calibrator.measureError(r), 0.5)).filter((v) => Number.isFinite(v));
+  calibrator.setValidationErrors(medians.length ? medians : [200]);
+  showResults(medians);
+}
+
+function showMessage(text: string, next: () => void) {
+  app.replaceChildren();
+  const s = el('div', 'screen');
+  s.append(el('p', 'big', text));
+  const b = el('button', 'help', 'Ещё раз');
+  b.onclick = next;
+  s.append(b);
+  app.append(s);
+  setTimeout(next, 6000);
+}
+
+// ---------- экран выбора из двух половин ----------
+function halvesScreen(summaryHtml: string, left: [string, string], right: [string, string], onPick: (side: 'left' | 'right') => void) {
+  cursorVisible = true;
+  app.replaceChildren();
+  const wrap = el('div', 'halves');
+  const a = el('div', 'half primary');
+  a.append(el('div', '', left[0]), el('small', '', left[1]));
+  const b = el('div', 'half');
+  b.append(el('div', '', right[0]), el('small', '', right[1]));
+  wrap.append(a, b);
+  const sum = el('div', 'summary');
+  sum.innerHTML = summaryHtml;
+  app.append(wrap, sum);
+  const gt = new GazeTargets();
+  gt.sel.opts.dwellMs = Math.max(settings.dwellMs, 1500);
+  gt.sel.opts.snapPx = 60;
+  gt.set(new Map([['left', a], ['right', b]]));
+  a.onclick = () => onPick('left');
+  b.onclick = () => onPick('right');
+  handler = (s) => {
+    const f = gt.step(s);
+    if (f) {
+      handler = null;
+      onPick(f.id as 'left' | 'right');
+    }
+  };
+}
+
+function modeText() {
+  const p80 = calibrator.errorP80();
+  const cell = gameLayout().cell;
+  return p80 < cell * 0.9 ? 'Прямой выбор клеток.' : 'Выбор в два шага: сначала четверть доски, потом клетка.';
+}
+
+function showResults(medians: number[]) {
+  const med = calibrator.errorMedian();
+  const p80 = calibrator.errorP80();
+  const cells = errorInCells(med);
+  const verdict =
+    cells < 0.5 ? 'Отличная точность.' : cells < 1.2 ? 'Хорошая точность.' : cells < 2.5 ? 'Средняя точность, игра поможет увеличением.' : 'Точность низкая, лучше откалибровать ещё раз.';
+  const html =
+    `<b>${verdict}</b><br>Ошибка: медиана ${Math.round(med)} px (${cells.toFixed(2)} клетки), 80% — ${Math.round(p80)} px.` +
+    `<br>${modeText()}<br><small>Проверено точек: ${medians.length} из ${VALID_POINTS.length}</small>`;
+  console.info('[calibration]', { medians, med, p80, cell: gameLayout().cell });
+  (window as any).__calibration = { medians, med, p80, cell: gameLayout().cell };
+  const testing = settings.test === 'accuracy';
+  halvesScreen(
+    html,
+    testing ? ['Проверить точность', 'Посмотрите сюда'] : ['Играть', 'Посмотрите сюда'],
+    ['Калибровать ещё раз', 'Посмотрите сюда'],
+    (side) => (side === 'left' ? (testing ? runAccuracyTest() : showGame()) : runCalibration()),
+  );
+}
+
+// ---------- доска ----------
+const GLYPH: Record<string, string> = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
+
+function buildBoard(S: number) {
+  const board = el('div', 'board');
+  board.style.width = board.style.height = `${S}px`;
+  const squares = new Map<string, HTMLElement>();
+  for (let r = 7; r >= 0; r--) {
+    for (let f = 0; f < 8; f++) {
+      const name = FILES[f] + (r + 1);
+      const sq = el('div', `sq ${(r + f) % 2 ? 'l' : 'd'}`);
+      sq.id = `sq-${name}`;
+      sq.dataset.sq = name;
+      if (r === 0 || f === 0) sq.append(el('span', 'coord', r === 0 ? FILES[f] + (f === 0 ? '1' : '') : String(r + 1)));
+      squares.set(name, sq);
+      board.append(sq);
+    }
+  }
+  return { board, squares };
+}
+
+function setPiece(sq: HTMLElement, piece: { type: string; color: string } | undefined, size: number) {
+  let p = sq.querySelector<HTMLElement>('.piece');
+  if (!piece) {
+    p?.remove();
+    return;
+  }
+  if (!p) {
+    p = el('span', 'piece');
+    sq.append(p);
+  }
+  p.className = `piece ${piece.color}`;
+  p.textContent = GLYPH[piece.type] + '︎';
+  p.style.fontSize = `${Math.round(size * 0.78)}px`;
+}
+
+// ---------- экран: игра ----------
+const BTN_LABEL: Record<string, string> = {
+  confirm: 'Подтвердить', change: 'Изменить', cancel: 'Отменить выбор', back: 'Назад ко всей доске',
+  pause: 'Пауза', resume: 'Продолжить', new: 'Новая игра',
+  'promo-q': 'Ферзь ♛︎', 'promo-r': 'Ладья ♜︎', 'promo-b': 'Слон ♝︎', 'promo-n': 'Конь ♞︎',
+};
+const BTN_CLASS: Record<string, string> = { confirm: 'primary', resume: 'primary', new: 'primary', pause: 'small', back: 'small', cancel: 'small' };
+
+let bot: Worker | null = null;
+function getBot() {
+  bot ??= new Worker(new URL('./game/bot.worker.ts', import.meta.url), { type: 'module' });
+  return bot;
+}
+
+function showGame() {
+  cursorVisible = true;
+  app.replaceChildren();
+  const root = el('div', 'game');
+  const viewport = el('div', 'viewport');
+  let L = gameLayout();
+  let { board, squares } = buildBoard(L.S);
+  const quadsEl = el('div', 'quads');
+  const quads = [0, 1, 2, 3].map((q) => {
+    const d = el('div', 'quad');
+    d.id = `quad-${q}`;
+    quadsEl.append(d);
+    return d;
+  });
+  viewport.append(board, quadsEl);
+  const panel = el('div', 'panel');
+  const status = el('div', 'status');
+  const buttons = el('div', 'buttons');
+  panel.append(status, buttons);
+  const banner = el('div', 'banner', 'Не вижу глаз — посмотрите на экран');
+  banner.hidden = true;
+  root.append(viewport, panel, banner);
+  app.append(root);
+
+  const needsZoom = (cands: string[]) => {
+    if (settings.zoom === 'always') return cands.length > 1;
+    if (settings.zoom === 'never' || cands.length < 2) return false;
+    const pts = cands.map((s) => [FILES.indexOf(s[0]), Number(s[1])]);
+    let dmin = Infinity;
+    for (let i = 0; i < pts.length; i++)
+      for (let j = i + 1; j < pts.length; j++) dmin = Math.min(dmin, Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]));
+    return dmin * gameLayout().cell < 2.2 * calibrator.errorP80();
+  };
+  const ctl = new GameController(
+    { needsZoom, save: (pgn) => storage.set(SAVE_KEY, pgn) },
+    storage.get(SAVE_KEY) ?? undefined,
+  );
+  (window as any).__game = ctl;
+  const gt = new GazeTargets();
+  const btnEls = new Map<string, HTMLElement>();
+  /** признаки подтверждённых взглядов до подтверждения хода */
+  let pending: { kind: string; x: number; y: number; features: number[][] }[] = [];
+  let botBusy = false;
+
+  function place() {
+    L = gameLayout();
+    Object.assign(viewport.style, { left: `${L.boardX}px`, top: `${L.boardY}px`, width: `${L.S}px`, height: `${L.S}px` });
+    board.style.width = board.style.height = `${L.S}px`;
+    Object.assign(panel.style, { left: `${L.panelX}px`, top: `${L.boardY}px`, width: `${L.panelW}px`, height: `${L.S}px` });
+  }
+
+  function render() {
+    const g = ctl.game;
+    const mode = ctl.zoomMode();
+    const zoomed = mode === 'zoomed' && ctl.zoom !== null;
+    const scale = zoomed ? 2 : 1;
+    if (zoomed) {
+      const qx = ctl.zoom! % 2, qy = Math.floor(ctl.zoom! / 2);
+      board.style.transform = `translate(${-qx * L.S}px, ${-qy * L.S}px) scale(2)`;
+    } else board.style.transform = '';
+
+    const targets = ctl.targets();
+    const tset = new Set(targets);
+    const dests = ctl.phase === 'dest' && ctl.selected ? new Set(ctl.legalDests(ctl.selected)) : new Set<string>();
+    const kingSq = g.inCheck() ? g.findPiece({ type: 'k', color: g.turn() })[0] : null;
+    for (const [name, sq] of squares) {
+      const piece = g.get(name as any);
+      setPiece(sq, piece, L.cell);
+      sq.classList.toggle('sel', name === ctl.selected || (ctl.phase === 'confirm' || ctl.phase === 'promo') && name === ctl.dest);
+      sq.classList.toggle('dest', dests.has(name));
+      sq.classList.toggle('cap', dests.has(name) && !!piece);
+      sq.classList.toggle('target', tset.has(`sq:${name}`));
+      sq.classList.toggle('last', !!ctl.lastMove && (ctl.lastMove.from === name || ctl.lastMove.to === name));
+      sq.classList.toggle('check', name === kingSq);
+    }
+    void scale;
+    quadsEl.hidden = mode !== 'pick-quadrant';
+    quads.forEach((q, i) => {
+      q.className = `quad ${tset.has(`quad:${i}`) ? 'on' : 'off'}`;
+    });
+
+    // кнопки панели
+    const btnIds = targets.filter((t) => t.startsWith('btn:')).map((t) => t.slice(4));
+    buttons.replaceChildren();
+    btnEls.clear();
+    for (const b of btnIds) {
+      const e = el('div', `gbtn ${BTN_CLASS[b] ?? ''}`, BTN_LABEL[b] ?? b);
+      e.id = `btn-${b}`;
+      e.onclick = () => onActivate(`btn:${b}`, null);
+      buttons.append(e);
+      btnEls.set(b, e);
+    }
+    const hint =
+      mode === 'pick-quadrant' ? 'Посмотрите на четверть доски с нужной клеткой.' : zoomed ? 'Увеличено. Посмотрите на клетку.' : '';
+    status.innerHTML = '';
+    status.append(ctl.message);
+    if (hint) status.append(el('small', '', hint));
+    status.append(el('small', '', `Точность ≈ ${errorInCells(calibrator.errorP80()).toFixed(1)} клетки · уровень бота ${settings.level}`));
+
+    // цели для взгляда
+    const map = new Map<string, HTMLElement>();
+    for (const t of targets) {
+      const [k, v] = t.split(':');
+      if (k === 'sq') map.set(t, squares.get(v)!);
+      else if (k === 'quad') map.set(t, quads[Number(v)]);
+      else map.set(t, btnEls.get(v)!);
+    }
+    const cellNow = L.cell * scale;
+    gt.sel.opts.snapPx = Math.min(cellNow * 3, Math.max(cellNow * 0.5, calibrator.errorP80() * 1.3));
+    gt.set(map, true);
+
+    if (ctl.phase === 'bot' && !botBusy) askBot();
+  }
+
+  function onActivate(id: string, fire: DwellFire | null) {
+    if (fire && fire.features.length && (id.startsWith('sq:') || id.startsWith('btn:'))) {
+      pending.push({ kind: id, x: fire.center.x, y: fire.center.y, features: fire.features });
+    }
+    if (id === 'btn:change') pending = pending.filter((p) => !p.kind.startsWith('sq:') || p.kind === `sq:${ctl.selected}`);
+    if (id === 'btn:cancel' || id === 'btn:back') pending = pending.filter((p) => p.kind !== id);
+    if (id === 'btn:cancel') pending = [];
+    const { moved } = ctl.activate(id);
+    if (id === 'btn:confirm') {
+      for (const p of pending) calibrator.addConfirmed(p.x, p.y, p.features);
+      pending = [];
+    }
+    if (id === 'btn:new') pending = [];
+    render();
+    void moved;
+  }
+
+  async function askBot() {
+    botBusy = true;
+    const t0 = performance.now();
+    const w = getBot();
+    const id = Math.random();
+    const move = await new Promise<any>((resolve) => {
+      const on = (e: MessageEvent) => {
+        if (e.data.id !== id) return;
+        w.removeEventListener('message', on);
+        resolve(e.data.move);
+      };
+      w.addEventListener('message', on);
+      w.postMessage({ id, fen: ctl.game.fen(), level: settings.level });
+    });
+    const wait = 700 - (performance.now() - t0);
+    if (wait > 0) await sleep(wait);
+    botBusy = false;
+    if (move && ctl.phase === 'bot') ctl.applyBotMove(move);
+    render();
+  }
+
+  // мышь/касание — для помощника и отладки
+  board.addEventListener('click', (e) => {
+    const sq = (e.target as HTMLElement).closest<HTMLElement>('.sq');
+    if (sq && ctl.targets().includes(`sq:${sq.dataset.sq}`)) onActivate(`sq:${sq.dataset.sq}`, null);
+  });
+  quads.forEach((q, i) => (q.onclick = () => ctl.targets().includes(`quad:${i}`) && onActivate(`quad:${i}`, null)));
+
+  addEventListener('resize', () => {
+    place();
+    render();
+  });
+  place();
+  render();
+
+  handler = (s) => {
+    banner.hidden = s.t - lastPointT < 1500;
+    const fire = gt.step(s);
+    if (fire) onActivate(fire.id, fire);
+  };
+}
+
+// ---------- экран: проверка точности ----------
+const TEST_SQUARES = ['b1', 'g1', 'd4', 'e5', 'b7', 'g7', 'a8', 'h1'];
+
+async function runAccuracyTest() {
+  cursorVisible = true;
+  app.replaceChildren();
+  const L = gameLayout();
+  const root = el('div', 'game');
+  const viewport = el('div', 'viewport');
+  Object.assign(viewport.style, { left: `${L.boardX}px`, top: `${L.boardY}px`, width: `${L.S}px`, height: `${L.S}px` });
+  const { board, squares } = buildBoard(L.S);
+  viewport.append(board);
+  const panel = el('div', 'panel');
+  Object.assign(panel.style, { left: `${L.panelX}px`, top: `${L.boardY}px`, width: `${L.panelW}px`, height: `${L.S}px` });
+  const status = el('div', 'status', 'Проверка точности. Смотрите на подсвеченную клетку.');
+  panel.append(status);
+  root.append(viewport, panel);
+  app.append(root);
+
+  const rows: { square: string; hit: number; medCells: number; frames: number; withPoint: number }[] = [];
+  for (const name of TEST_SQUARES) {
+    const sq = squares.get(name)!;
+    sq.classList.add('sel');
+    status.textContent = `Смотрите на клетку ${name}`;
+    await sleep(1200);
+    const r = sq.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const pts = await new Promise<(Point | null)[]>((resolve) => {
+      const out: (Point | null)[] = [];
+      const end = performance.now() + 2000;
+      const mine = (s: GazeSample) => {
+        out.push(s.point);
+        if (s.t >= end) {
+          handler = null;
+          resolve(out);
+        }
+      };
+      handler = mine;
+      setTimeout(() => {
+        if (handler === mine) {
+          handler = null;
+          resolve(out);
+        }
+      }, 3500);
+    });
+    sq.classList.remove('sel');
+    const valid = pts.filter((p): p is Point => !!p);
+    const nearest = (p: Point) => {
+      const f = Math.floor((p.x - L.boardX) / L.cell), rr = 7 - Math.floor((p.y - L.boardY) / L.cell);
+      return f >= 0 && f < 8 && rr >= 0 && rr < 8 ? FILES[f] + (rr + 1) : null;
+    };
+    const hits = valid.filter((p) => nearest(p) === name).length;
+    const errs = valid.map((p) => Math.hypot(p.x - cx, p.y - cy) / L.cell);
+    rows.push({ square: name, hit: valid.length ? hits / valid.length : 0, medCells: percentile(errs, 0.5), frames: pts.length, withPoint: valid.length });
+  }
+  (window as any).__accuracy = rows;
+  console.info('[accuracy]', rows);
+  const table =
+    '<table class="acc"><tr><th>Клетка</th><th>Попадания</th><th>Ошибка, клеток</th><th>Кадры с точкой</th></tr>' +
+    rows
+      .map(
+        (r) =>
+          `<tr><td>${r.square}</td><td>${Math.round(r.hit * 100)}%</td><td>${Number.isFinite(r.medCells) ? r.medCells.toFixed(2) : '—'}</td><td>${r.withPoint} / ${r.frames}</td></tr>`,
+      )
+      .join('') +
+    '</table>';
+  halvesScreen(`<b>Результат проверки</b>${table}`, ['Играть', 'Посмотрите сюда'], ['Калибровать ещё раз', 'Посмотрите сюда'], (side) =>
+    side === 'left' ? showGame() : settings.mouse ? runAccuracyTest() : runCalibration(),
+  );
+}
+
+// ---------- старт ----------
+if (settings.mouse) {
+  if (settings.test === 'accuracy') runAccuracyTest();
+  else showGame();
+} else showSetup();

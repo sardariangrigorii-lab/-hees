@@ -1,0 +1,97 @@
+// Хранит замеры калибровки, строит карту взгляда и понемногу уточняет её
+// по подтверждённым ходам игрока (игрок подтвердил — значит, смотрел именно туда).
+
+import { FEATURE_DIM } from './features';
+import { fitRobust, percentile, predict, type GazeModel, type Sample } from './regression';
+
+export interface PointRecording {
+  x: number;
+  y: number;
+  features: number[][];
+}
+
+/** Убирает из замеров одной точки кадры, где радужка далеко от медианы (взгляд ещё летел). */
+export function trimPoint(rec: PointRecording): number[][] {
+  const fs = rec.features;
+  if (fs.length < 5) return fs;
+  const keys = [0, 1, 2, 3]; // координаты радужек
+  const med = keys.map((k) => percentile(fs.map((f) => f[k]), 0.5));
+  const mad = keys.map((k, i) => percentile(fs.map((f) => Math.abs(f[k] - med[i])), 0.5) || 1e-4);
+  return fs.filter((f) => keys.every((k, i) => Math.abs(f[k] - med[i]) <= 3 * 1.4826 * mad[i]));
+}
+
+const MAX_ADAPT = 160;
+const ADAPT_WEIGHT = 0.7;
+
+export class Calibrator {
+  private base: Sample[] = [];
+  private adapt: Sample[] = [];
+  private model: GazeModel | null = null;
+  /** ошибки (px) последних проверок: валидация и подтверждённые ходы */
+  private errors: number[] = [];
+
+  get ready(): boolean {
+    return this.model !== null;
+  }
+
+  setCalibration(points: PointRecording[]): void {
+    this.base = [];
+    this.adapt = [];
+    this.errors = [];
+    for (const p of points) {
+      for (const f of trimPoint(p)) {
+        if (f.length === FEATURE_DIM) this.base.push({ f, x: p.x, y: p.y, w: 1 });
+      }
+    }
+    if (this.base.length < 20) throw new Error('слишком мало замеров: лицо не было видно');
+    this.refit();
+  }
+
+  private refit() {
+    this.model = fitRobust([...this.base, ...this.adapt], 1).model;
+  }
+
+  predict(f: number[]): { x: number; y: number } | null {
+    return this.model ? predict(this.model, f) : null;
+  }
+
+  /** Ошибка на независимой точке (px), считается медианой по её кадрам. */
+  measureError(rec: PointRecording): number[] {
+    if (!this.model) return [];
+    return trimPoint(rec).map((f) => {
+      const p = predict(this.model!, f);
+      return Math.hypot(p.x - rec.x, p.y - rec.y);
+    });
+  }
+
+  setValidationErrors(perPointMedians: number[]) {
+    this.errors = [...perPointMedians];
+  }
+
+  /** Добавляет подтверждённое попадание: кадры, пока игрок держал взгляд на цели с центром (x, y). */
+  addConfirmed(x: number, y: number, features: number[][]): void {
+    if (!this.model || features.length === 0) return;
+    const errs = features.map((f) => {
+      const p = predict(this.model!, f);
+      return Math.hypot(p.x - x, p.y - y);
+    });
+    this.errors.push(percentile(errs, 0.5));
+    if (this.errors.length > 24) this.errors.shift();
+    // берём не больше 20 кадров с одной цели, чтобы одна цель не перевесила
+    const step = Math.max(1, Math.floor(features.length / 20));
+    for (let i = 0; i < features.length; i += step) {
+      this.adapt.push({ f: features[i], x, y, w: ADAPT_WEIGHT });
+    }
+    while (this.adapt.length > MAX_ADAPT) this.adapt.shift();
+    this.refit();
+  }
+
+  /** Оценка ошибки (80-й процентиль, px), по которой игра решает, нужно ли увеличение. */
+  errorP80(): number {
+    return this.errors.length ? percentile(this.errors, 0.8) : 150;
+  }
+
+  errorMedian(): number {
+    return this.errors.length ? percentile(this.errors, 0.5) : 150;
+  }
+}

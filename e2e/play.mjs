@@ -1,0 +1,134 @@
+// Сквозная проверка в настоящем браузере: собранная игра, мышь вместо глаз и поддельная камера.
+// Запуск: npm run build && node e2e/play.mjs
+import { createRequire } from 'node:module';
+const { chromium } = createRequire(import.meta.url)('playwright');
+import { createServer } from 'node:http';
+import { readFile, mkdir } from 'node:fs/promises';
+import { extname, join, normalize } from 'node:path';
+
+const root = new URL('../dist/', import.meta.url).pathname;
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.task': 'application/octet-stream' };
+const server = createServer(async (req, res) => {
+  const p = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^\/+/, '') || 'index.html';
+  try {
+    const body = await readFile(join(root, p));
+    res.writeHead(200, { 'content-type': types[extname(p)] ?? 'application/octet-stream' });
+    res.end(body);
+  } catch {
+    res.writeHead(404).end();
+  }
+}).listen(0);
+const base = `http://localhost:${server.address().port}/`;
+const out = new URL('./out/', import.meta.url).pathname;
+await mkdir(out, { recursive: true });
+
+const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
+let failed = 0;
+const check = (ok, msg) => {
+  console.log(`${ok ? '✓' : '✗'} ${msg}`);
+  if (!ok) failed++;
+};
+
+async function lookAt(page, selector, ms) {
+  const b = await page.locator(selector).boundingBox();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 5 });
+  await page.waitForTimeout(ms);
+}
+const phase = (page) => page.evaluate(() => window.__game.phase);
+
+// 1. Ход конём b1–c3 прямым выбором, с одним изменением решения
+{
+  const page = await browser.newPage({ viewport: { width: 1440, height: 820 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto(base + '?mouse=1&dwell=600&zoom=never');
+  await page.waitForSelector('#sq-b1');
+  await page.waitForTimeout(700);
+  await lookAt(page, '#sq-b1', 1100);
+  check((await phase(page)) === 'dest', 'взгляд на b1 выбирает коня');
+  const dests = await page.locator('.sq.dest').evaluateAll((els) => els.map((e) => e.dataset.sq).sort());
+  check(JSON.stringify(dests) === '["a3","c3"]', `подсвечены только a3 и c3 (${dests})`);
+  await lookAt(page, '#sq-c3', 1100);
+  check((await phase(page)) === 'confirm', 'взгляд на c3 просит подтверждения');
+  check((await page.evaluate(() => window.__game.game.get('c3'))) == null, 'до подтверждения конь стоит на месте');
+  await lookAt(page, '#btn-change', 1100);
+  check((await phase(page)) === 'dest', '«Изменить» возвращает к выбору клетки');
+  await lookAt(page, '#sq-c3', 1100);
+  await lookAt(page, '#btn-confirm', 1100);
+  check((await page.evaluate(() => window.__game.game.get('c3')?.type)) === 'n', 'после «Подтвердить» конь на c3');
+  await page.waitForFunction(() => window.__game.game.history().length === 2, null, { timeout: 15000 });
+  check(true, `бот ответил: ${await page.evaluate(() => window.__game.game.history()[1])}`);
+  check((await phase(page)) === 'piece', 'снова ход белых');
+  await page.screenshot({ path: out + 'game.png' });
+  check(errors.length === 0, `нет ошибок на странице ${errors.join('; ')}`);
+  await page.close();
+}
+
+// 2. Шумный взгляд (ошибка ~70 px): выбор через увеличение четверти
+{
+  const page = await browser.newPage({ viewport: { width: 1440, height: 820 } });
+  await page.evaluate(() => {}).catch(() => {});
+  await page.addInitScript(() => localStorage.clear());
+  await page.goto(base + '?mouse=1&dwell=600&noise=70');
+  await page.waitForSelector('#sq-b1');
+  await page.waitForTimeout(700);
+  check((await page.isVisible('.quads')), 'при большой ошибке показан выбор четверти');
+  await page.screenshot({ path: out + 'quadrants.png' });
+  await lookAt(page, '#quad-2', 1600);
+  check((await page.evaluate(() => window.__game.zoom)) === 2, 'взгляд на нижнюю левую четверть увеличивает её');
+  await lookAt(page, '#sq-b1', 1800);
+  check((await phase(page)) === 'dest', 'в увеличении выбран конь b1');
+  await page.screenshot({ path: out + 'zoomed.png' });
+  await lookAt(page, '#sq-c3', 1800);
+  check((await phase(page)) === 'confirm' && (await page.evaluate(() => window.__game.dest)) === 'c3', 'в увеличении выбрана c3, несмотря на шум');
+  await lookAt(page, '#btn-confirm', 1800);
+  check((await page.evaluate(() => window.__game.game.get('c3')?.type)) === 'n', 'ход подтверждён');
+  await page.close();
+}
+
+// 3. Настоящий конвейер камеры: модель загружается, кадры обрабатываются (на поддельной камере лица нет)
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto(base);
+  await page.waitForFunction(() => /Лицо не видно|Глаза/.test(document.body.innerText), null, { timeout: 30000 }).catch(() => {});
+  const text = await page.locator('.screen p.big').innerText();
+  check(/Лицо не видно/.test(text), `камера и модель работают, статус: «${text}»`);
+  await page.screenshot({ path: out + 'setup.png' });
+  check(errors.length === 0, `нет ошибок на странице ${errors.join('; ')}`);
+  await page.close();
+}
+
+// 4. Полный путь калибровки на искусственных признаках: 9 точек, проверка на 4 других, переход в игру
+{
+  const page = await browser.newPage({ viewport: { width: 1440, height: 820 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.addInitScript(() => localStorage.clear());
+  await page.goto(base + '?synthetic=1&dwell=700');
+  await page.mouse.move(700, 400);
+  const until = Date.now() + 90000;
+  while (Date.now() < until) {
+    const d = page.locator('.calib-dot');
+    if (await d.count()) {
+      const b = await d.boundingBox();
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    } else if (await page.locator('.halves').count()) break;
+    else await page.mouse.move(700, 400 + Math.random());
+    await page.waitForTimeout(100);
+  }
+  const cal = await page.evaluate(() => window.__calibration);
+  check(!!cal && cal.medians.length === 4, `калибровка завершилась, проверено точек: ${cal?.medians.length}`);
+  check(!!cal && cal.med < cal.cell * 0.6, `ошибка на независимых точках ${Math.round(cal?.med)} px при клетке ${cal?.cell} px`);
+  await page.screenshot({ path: out + 'results.png' });
+  await lookAt(page, '.half.primary', 2500);
+  check((await page.evaluate(() => window.__game?.phase)) === 'piece', 'взгляд на «Играть» открывает партию');
+  check(errors.length === 0, `нет ошибок на странице ${errors.join('; ')}`);
+  await page.close();
+}
+
+await browser.close();
+server.close();
+console.log(failed ? `\nНе прошло проверок: ${failed}` : '\nВсе проверки прошли');
+process.exit(failed ? 1 : 0);

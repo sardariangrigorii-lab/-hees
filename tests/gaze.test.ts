@@ -1,0 +1,131 @@
+import { describe, expect, it } from 'vitest';
+import { fitModel, fitRobust, predict, solve } from '../src/gaze/regression';
+import { DwellSelector, pickTarget } from '../src/gaze/dwell';
+import { Calibrator } from '../src/gaze/calibrator';
+import { extractFeatures, measureEye, LM, FEATURE_DIM } from '../src/gaze/features';
+
+function rng(seed: number) {
+  return () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+}
+
+describe('регрессия', () => {
+  it('решает линейную систему', () => {
+    expect(solve([[2, 1], [1, 3]], [3, 5]).map((v) => +v.toFixed(6))).toEqual([0.8, 1.4]);
+  });
+  it('восстанавливает линейную карту', () => {
+    const r = rng(1);
+    const samples = Array.from({ length: 200 }, () => {
+      const f = [r(), r(), r()];
+      return { f, x: 100 + 800 * f[0] + 50 * f[2], y: 50 + 600 * f[1] };
+    });
+    const m = fitModel(samples, 0.001);
+    const p = predict(m, [0.5, 0.5, 0.5]);
+    expect(Math.abs(p.x - 525)).toBeLessThan(5);
+    expect(Math.abs(p.y - 350)).toBeLessThan(5);
+  });
+  it('выбросы не портят карту', () => {
+    const r = rng(2);
+    const samples = Array.from({ length: 200 }, (_, i) => {
+      const f = [r(), r()];
+      const out = i % 10 === 0;
+      return { f, x: 1000 * f[0] + (out ? 700 : 0), y: 1000 * f[1] };
+    });
+    const { model, kept } = fitRobust(samples, 0.001);
+    expect(kept.length).toBeLessThan(200);
+    const p = predict(model, [0.3, 0.6]);
+    expect(Math.abs(p.x - 300)).toBeLessThan(25);
+  });
+});
+
+describe('удержание взгляда', () => {
+  const T = [
+    { id: 'a', rect: { x: 0, y: 0, w: 100, h: 100 } },
+    { id: 'b', rect: { x: 100, y: 0, w: 100, h: 100 } },
+  ];
+  it('притягивает к ближайшей цели в радиусе', () => {
+    expect(pickTarget(T, 50, 150, 80, null)).toBe('a');
+    expect(pickTarget(T, 50, 400, 80, null)).toBe(null);
+    expect(pickTarget(T, 105, 50, 80, 'a')).toBe('a'); // гистерезис
+    expect(pickTarget(T, 130, 50, 80, 'a')).toBe('b');
+  });
+  it('выбирает через dwellMs и не срабатывает на дрожании пополам', () => {
+    const d = new DwellSelector({ dwellMs: 1000, snapPx: 50, refractoryMs: 500, graceMs: 300 });
+    d.setTargets(T);
+    let fired: string | null = null;
+    // дрожание 50/50 между a и b — не должно выбрать за 3 секунды
+    for (let t = 0; t <= 3000 && !fired; t += 33) {
+      const f = d.update(t, Math.floor(t / 33) % 2 ? { x: 50, y: 50 } : { x: 150, y: 50 });
+      if (f) fired = f.id;
+    }
+    expect(fired).toBe(null);
+    d.reset(3000, false);
+    // устойчивый взгляд на b с 25% промахов в a — выбирает b
+    for (let t = 3000; t <= 7000 && !fired; t += 33) {
+      const i = Math.floor(t / 33);
+      const f = d.update(t, i % 4 === 0 ? { x: 50, y: 50 } : { x: 150, y: 50 }, [i]);
+      if (f) {
+        fired = f.id;
+        expect(f.features.length).toBeGreaterThan(10);
+        expect(f.center).toEqual({ x: 150, y: 50 });
+      }
+    }
+    expect(fired).toBe('b');
+  });
+  it('короткая потеря глаз не сбрасывает удержание', () => {
+    const d = new DwellSelector({ dwellMs: 1000, snapPx: 50, refractoryMs: 0, graceMs: 400 });
+    d.setTargets(T);
+    let fired = null;
+    for (let t = 0; t <= 1500 && !fired; t += 50) {
+      const blink = t >= 500 && t < 700;
+      fired = d.update(t, blink ? null : { x: 50, y: 50 });
+    }
+    expect(fired?.id).toBe('a');
+  });
+});
+
+describe('калибратор', () => {
+  it('строит карту и уточняется по подтверждённым ходам', () => {
+    const r = rng(3);
+    const truth = (x: number, y: number) => {
+      const f = new Array(FEATURE_DIM).fill(0).map(() => (r() - 0.5) * 0.01);
+      f[0] = x / 1000 + (r() - 0.5) * 0.02;
+      f[1] = y / 1000 + (r() - 0.5) * 0.02;
+      return f;
+    };
+    const pts = [];
+    for (const x of [100, 500, 900]) for (const y of [100, 400, 700]) {
+      pts.push({ x, y, features: Array.from({ length: 25 }, () => truth(x, y)) });
+    }
+    const c = new Calibrator();
+    c.setCalibration(pts);
+    const p = c.predict(truth(300, 300))!;
+    expect(Math.hypot(p.x - 300, p.y - 300)).toBeLessThan(60);
+    c.addConfirmed(300, 300, Array.from({ length: 20 }, () => truth(300, 300)));
+    expect(c.errorP80()).toBeLessThan(60);
+  });
+});
+
+describe('признаки глаза', () => {
+  it('радужка в центре — смещение около нуля, сдвиг вправо — плюс', () => {
+    const lm = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.5 }));
+    const set = (i: number, x: number, y: number) => (lm[i] = { x, y });
+    const eye = (e: typeof LM.imgLeftEye, cx: number, irisDx: number) => {
+      set(e.left, cx - 0.03, 0.4);
+      set(e.right, cx + 0.03, 0.4);
+      set(e.upper, cx, 0.39);
+      set(e.lower, cx, 0.41);
+      set(e.iris, cx + irisDx, 0.4);
+    };
+    eye(LM.imgLeftEye, 0.4, 0);
+    eye(LM.imgRightEye, 0.6, 0);
+    const m = measureEye(lm, LM.imgLeftEye, 640, 480)!;
+    expect(Math.abs(m.ix)).toBeLessThan(1e-9);
+    eye(LM.imgLeftEye, 0.4, 0.006);
+    expect(measureEye(lm, LM.imgLeftEye, 640, 480)!.ix).toBeCloseTo(0.1, 5);
+    const r = extractFeatures({ landmarks: lm, width: 640, height: 480 });
+    expect(r.status).toBe('ok');
+    expect(r.features).toHaveLength(FEATURE_DIM);
+    expect(extractFeatures({ landmarks: lm, width: 640, height: 480, blinkLeft: 0.9 }).status).toBe('blink');
+    expect(extractFeatures({ landmarks: [], width: 640, height: 480 }).status).toBe('noface');
+  });
+});

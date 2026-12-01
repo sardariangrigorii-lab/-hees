@@ -1,0 +1,153 @@
+// Выбор удержанием взгляда.
+// У каждой активной цели свой «накопитель»: растёт, пока взгляд на ней, и медленно убывает, когда нет.
+// Поэтому дрожание между соседями не сбрасывает выбор, но и не выбирает соседа случайно.
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface Target {
+  id: string;
+  rect: Rect;
+}
+
+export interface DwellOptions {
+  /** сколько миллисекунд взгляда нужно для выбора */
+  dwellMs: number;
+  /** на каком расстоянии от цели (px) взгляд ещё «притягивается» к ближайшей */
+  snapPx: number;
+  /** пауза после выбора, пока ничего не копится */
+  refractoryMs: number;
+  /** сколько можно не видеть глаз без потери накопленного */
+  graceMs: number;
+}
+
+export interface DwellFire {
+  id: string;
+  center: { x: number; y: number };
+  /** признаки кадров, пока взгляд был на этой цели, — для уточнения калибровки */
+  features: number[][];
+}
+
+export const DEFAULT_DWELL: DwellOptions = { dwellMs: 1000, snapPx: 120, refractoryMs: 600, graceMs: 400 };
+
+export function center(r: Rect) {
+  return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+}
+
+function distToRect(px: number, py: number, r: Rect): number {
+  const dx = Math.max(r.x - px, 0, px - (r.x + r.w));
+  const dy = Math.max(r.y - py, 0, py - (r.y + r.h));
+  return Math.hypot(dx, dy);
+}
+
+/** Цель, на которую сейчас смотрят: та, что содержит точку, иначе ближайшая в радиусе притяжения. */
+export function pickTarget(targets: Target[], x: number, y: number, snapPx: number, prev: string | null): string | null {
+  let best: string | null = null;
+  let bestD = Infinity;
+  for (const t of targets) {
+    let d = distToRect(x, y, t.rect);
+    if (d === 0) {
+      // внутри: сравниваем по расстоянию до центра, нормированному по размеру
+      const c = center(t.rect);
+      d = -1 + Math.hypot((x - c.x) / t.rect.w, (y - c.y) / t.rect.h) * 0.01;
+    }
+    // небольшой гистерезис в пользу текущей цели
+    if (t.id === prev) d -= Math.min(20, snapPx * 0.15);
+    if (d < bestD) {
+      bestD = d;
+      best = t.id;
+    }
+  }
+  return bestD <= snapPx ? best : null;
+}
+
+export class DwellSelector {
+  private acc = new Map<string, number>();
+  private feats = new Map<string, number[][]>();
+  private current: string | null = null;
+  private lastT: number | null = null;
+  private lastSeen = -Infinity;
+  private blockedUntil = 0;
+  private targets: Target[] = [];
+
+  constructor(public opts: DwellOptions = { ...DEFAULT_DWELL }) {}
+
+  setTargets(targets: Target[]) {
+    const ids = new Set(targets.map((t) => t.id));
+    for (const k of [...this.acc.keys()]) if (!ids.has(k)) this.acc.delete(k);
+    for (const k of [...this.feats.keys()]) if (!ids.has(k)) this.feats.delete(k);
+    if (this.current && !ids.has(this.current)) this.current = null;
+    this.targets = targets;
+  }
+
+  /** Сбросить всё накопленное (например, при смене экрана). */
+  reset(tMs: number, refractory = true) {
+    this.acc.clear();
+    this.feats.clear();
+    this.current = null;
+    if (refractory) this.blockedUntil = tMs + this.opts.refractoryMs;
+  }
+
+  /** Прогресс цели 0..1 для отрисовки кольца. */
+  progress(id: string): number {
+    return Math.min(1, (this.acc.get(id) ?? 0) / this.opts.dwellMs);
+  }
+
+  get focused(): string | null {
+    return this.current;
+  }
+
+  /**
+   * Один кадр. point — сглаженная точка взгляда или null, если глаз не видно.
+   * Возвращает выбранную цель, когда удержание набрано.
+   */
+  update(tMs: number, point: { x: number; y: number } | null, features?: number[] | null): DwellFire | null {
+    const dt = this.lastT === null ? 0 : Math.min(tMs - this.lastT, 200);
+    this.lastT = tMs;
+    if (tMs < this.blockedUntil) {
+      this.current = point ? pickTarget(this.targets, point.x, point.y, this.opts.snapPx, this.current) : null;
+      return null;
+    }
+    if (!point) {
+      // глаза пропали: ничего не копим; после паузы постепенно забываем
+      if (tMs - this.lastSeen > this.opts.graceMs) this.decayAll(dt, null);
+      this.current = null;
+      return null;
+    }
+    this.lastSeen = tMs;
+    const id = pickTarget(this.targets, point.x, point.y, this.opts.snapPx, this.current);
+    this.current = id;
+    this.decayAll(dt, id);
+    if (!id) return null;
+    const v = (this.acc.get(id) ?? 0) + dt;
+    this.acc.set(id, v);
+    if (features) {
+      const list = this.feats.get(id) ?? [];
+      list.push(features);
+      if (list.length > 60) list.shift();
+      this.feats.set(id, list);
+    }
+    if (v >= this.opts.dwellMs) {
+      const t = this.targets.find((x) => x.id === id)!;
+      const fire: DwellFire = { id, center: center(t.rect), features: this.feats.get(id) ?? [] };
+      this.reset(tMs, true);
+      return fire;
+    }
+    return null;
+  }
+
+  private decayAll(dt: number, except: string | null) {
+    for (const [k, v] of this.acc) {
+      if (k === except) continue;
+      const nv = v - dt;
+      if (nv <= 0) {
+        this.acc.delete(k);
+        this.feats.delete(k);
+      } else this.acc.set(k, nv);
+    }
+  }
+}

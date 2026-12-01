@@ -21,6 +21,7 @@ export interface MenuLabels {
   threats: string;
   blink: string;
   side: string;
+  breaks: string;
 }
 
 /** Что предложить в перерыве. */
@@ -35,7 +36,7 @@ export type Menu = 'main' | 'break' | 'confirm-new';
 
 /** Действие, которое выполняет сама игра (настройка, перекалибровка и т. п.). */
 export type Action =
-  | 'speed' | 'level' | 'hints' | 'size' | 'threats' | 'blink' | 'side'
+  | 'speed' | 'level' | 'hints' | 'size' | 'threats' | 'blink' | 'side' | 'breaks' | 'later'
   | 'recal' | 'undo' | 'new' | 'level-up' | 'slower' | 'bigger' | 'resume' | 'retry-bot';
 
 export interface Tile {
@@ -67,7 +68,7 @@ export class TileFlow {
   /** сколько плиток с вариантами на экране: 6 (2×3), 4 (2×2) или 1 */
   perPage = PER_PAGE;
   /** подписи настроек на паузе */
-  labels: MenuLabels = { speed: '', level: '', hints: '', size: '', threats: '', blink: '', side: '' };
+  labels: MenuLabels = { speed: '', level: '', hints: '', size: '', threats: '', blink: '', side: '', breaks: '' };
   menu: Menu = 'main';
   breakOffer: BreakOffer | null = null;
   /** после партии: предложить бота сильнее */
@@ -213,6 +214,7 @@ export class TileFlow {
       if (o?.slower) out.push({ id: 'slower', label: 'Медленнее', sub: 'дольше держать взгляд', squares: [] });
       if (o?.bigger) out.push({ id: 'bigger', label: 'Плитки крупнее', squares: [] });
       out.push({ id: 'recal', label: 'Настроить заново', sub: 'калибровка, 1 минута', squares: [] });
+      out.push({ id: 'later', label: 'Позже', sub: 'напомнить через 15 минут', squares: [] });
       return out;
     }
     const L = this.labels;
@@ -226,6 +228,7 @@ export class TileFlow {
       { id: 'threats', label: 'Угрозы', sub: L.threats, squares: [] },
       { id: 'blink', label: 'Моргание', sub: L.blink, squares: [] },
       { id: 'side', label: 'Плитки', sub: L.side, squares: [] },
+      { id: 'breaks', label: 'Перерывы', sub: L.breaks, squares: [] },
       { id: 'recal', label: 'Настроить заново', sub: 'калибровка', squares: [] },
       { id: 'new', label: 'Новая партия', squares: [] },
     );
@@ -283,6 +286,7 @@ export class TileFlow {
       case 'threats':
       case 'blink':
       case 'side':
+      case 'breaks':
       case 'slower':
       case 'bigger':
       case 'recal':
@@ -299,7 +303,7 @@ export class TileFlow {
         return { moved: false };
       case 'new-yes':
       case 'level-up':
-        this.ctl.activate('btn:new');
+        this.ctl.activate('btn:new-yes');
         this.menu = 'main';
         this.restart();
         return { moved: false, action: kind === 'level-up' ? 'level-up' : 'new' };
@@ -338,6 +342,12 @@ export class TileFlow {
         this.menu = 'main';
         this.page = 0;
         return { moved: false };
+      case 'later':
+        this.ctl.activate('btn:resume');
+        this.menu = 'main';
+        this.breakOffer = null;
+        this.page = 0;
+        return { moved: false, action: 'later' };
       case 'resume':
         // продолжаем с того же шага: выбранная фигура и клетка не теряются
         this.ctl.activate('btn:resume');

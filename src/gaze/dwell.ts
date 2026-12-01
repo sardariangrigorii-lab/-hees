@@ -42,6 +42,7 @@ export type DwellState = 'ready' | 'resting' | 'lost' | 'settling' | 'thinking';
 export interface DwellFire {
   id: string;
   center: { x: number; y: number };
+  rect: Rect;
   /** признаки кадров, пока взгляд был на этой цели, — для уточнения калибровки */
   features: number[][];
 }
@@ -147,6 +148,14 @@ export class DwellSelector {
     return Math.min(1, (this.acc.get(id) ?? 0) / this.opts.dwellMs);
   }
 
+  /**
+   * Можно ли сейчас выбрать эту цель другим способом (морганием): те же условия, что и для удержания —
+   * не идёт пауза после шага, глаза видны устойчиво, цель выделена и не ждёт перевзвода.
+   */
+  canSelect(id: string | null): boolean {
+    return !!id && this._state === 'ready' && id === this.current && id !== this.armBlocked;
+  }
+
   get focused(): string | null {
     return this.current;
   }
@@ -156,7 +165,7 @@ export class DwellSelector {
    * Возвращает выбранную цель, когда удержание набрано.
    */
   update(tMs: number, point: { x: number; y: number } | null, features?: number[] | null): DwellFire | null {
-    const dt = this.lastT === null ? 0 : Math.min(tMs - this.lastT, 200);
+    let dt = this.lastT === null ? 0 : Math.min(tMs - this.lastT, 200);
     this.lastT = tMs;
     if (!point) {
       // глаза пропали: ничего не копим; после короткой паузы всё накопленное сбрасывается
@@ -174,6 +183,17 @@ export class DwellSelector {
       this.current = null;
       return null;
     }
+    // кадров не было дольше допустимого (вкладка спала, камера зависла): это та же потеря глаз —
+    // первый вернувшийся кадр не может завершить старое удержание
+    if (!this.lostLong && Number.isFinite(this.lastSeen) && tMs - this.lastSeen > this.opts.graceMs) {
+      this.acc.clear();
+      this.feats.clear();
+      this.slow = null;
+      this.current = null;
+      this.pendingId = undefined;
+      dt = 0;
+      if (this.opts.settleMs) this.lostLong = true;
+    }
     if (this.lostLong) {
       this.lostLong = false;
       this.visibleSince = tMs;
@@ -182,8 +202,9 @@ export class DwellSelector {
     const k = this.slow ? 1 - Math.exp(-dt / 300) : 1;
     this.slow = this.slow ? { x: this.slow.x + (point.x - this.slow.x) * k, y: this.slow.y + (point.y - this.slow.y) * k } : { ...point };
     const sp = this.slow;
-    const raw = pickTarget(this.targets, point.x, point.y, this.opts.snapPx, this.current);
-    const inIdle = raw === null && this.idle.some((r) => distToRect(point.x, point.y, r) === 0);
+    // взгляд на доске важнее притяжения к соседней плитке: у края доски плитка не «перетягивает» взгляд
+    const inIdle = this.idle.some((r) => distToRect(point.x, point.y, r) === 0);
+    const raw = inIdle ? null : pickTarget(this.targets, point.x, point.y, this.opts.snapPx, this.current);
     if (!inIdle) this.idleSince = null;
     else this.idleSince ??= tMs;
     // игрок изучает доску (взгляд там дольше 0,6 с, а не случайный скачок): выбор не идёт, накопленное сбрасывается
@@ -255,7 +276,7 @@ export class DwellSelector {
     }
     if (v >= this.opts.dwellMs) {
       const t = this.targets.find((x) => x.id === id)!;
-      const fire: DwellFire = { id, center: center(t.rect), features: this.feats.get(id) ?? [] };
+      const fire: DwellFire = { id, center: center(t.rect), rect: { ...t.rect }, features: this.feats.get(id) ?? [] };
       this.firePoint = { ...sp };
       this.fireRect = { ...t.rect };
       this.reset(tMs, true);

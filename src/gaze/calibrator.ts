@@ -120,6 +120,27 @@ export class Calibrator {
     this.refit();
   }
 
+  /**
+   * Подтверждённое попадание в крупную плитку. Игрок мог смотреть в любую её часть, поэтому
+   * центр — не ответ. Если карта и так попадает внутрь плитки, уточнять нечего (ошибка 0).
+   * Если промахивается — учимся на ближайшей точке внутри плитки, а не на её центре.
+   */
+  addConfirmedRect(rect: { x: number; y: number; w: number; h: number }, features: number[][]): void {
+    if (!this.model || features.length === 0) return;
+    const ps = features.map((f) => predictMap(this.model!, f));
+    const px = percentile(ps.map((p) => p.x), 0.5), py = percentile(ps.map((p) => p.y), 0.5);
+    const mx = rect.w * 0.15, my = rect.h * 0.15;
+    const tx = Math.min(Math.max(px, rect.x + mx), rect.x + rect.w - mx);
+    const ty = Math.min(Math.max(py, rect.y + my), rect.y + rect.h - my);
+    const err = Math.hypot(px - tx, py - ty);
+    if (err < 1) {
+      this.errors.push(0);
+      if (this.errors.length > 24) this.errors.shift();
+      return;
+    }
+    this.addConfirmed(tx, ty, features);
+  }
+
   /** Оценка ошибки (80-й процентиль, px), по которой игра решает, нужно ли увеличение. */
   errorP80(): number {
     return this.errors.length ? percentile(this.errors, 0.8) : 150;

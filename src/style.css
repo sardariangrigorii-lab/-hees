@@ -208,3 +208,6 @@ button.tile:focus-visible, button.half:focus-visible, button.help:focus-visible 
   .tiles-grid[data-size] .tile-label { font-size: 20px; }
   .tiles-grid[data-size] .tile-glyph { font-size: 40px; }
 }
+
+.tab-warning { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 60; max-width: 90vw;
+  background: var(--panel); color: var(--fg); border: 2px solid var(--info); border-radius: 12px; padding: 10px 16px; font-size: 17px; }

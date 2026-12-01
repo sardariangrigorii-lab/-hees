@@ -41,6 +41,8 @@ export class GameController {
   lastMove: { from: string; to: string } | null = null;
   private pausedFrom: Phase = 'piece';
   message = '';
+  /** на паузе нажали «Новая игра»: ждём подтверждения, чтобы партия не потерялась случайно */
+  confirmNew = false;
 
   constructor(private opts: ControllerOptions, pgn?: string) {
     this.game = new Chess();
@@ -114,7 +116,7 @@ export class GameController {
       case 'over':
         return ['btn:new'];
       case 'paused':
-        return ['btn:resume', 'btn:new'];
+        return this.confirmNew ? ['btn:new-yes', 'btn:resume'] : ['btn:resume', 'btn:new'];
       case 'bot':
         return [];
     }
@@ -189,10 +191,19 @@ export class GameController {
         this.message = 'Пауза. Посмотрите на «Продолжить», когда будете готовы.';
         return { moved: false };
       case 'resume':
+        this.confirmNew = false;
         this.phase = this.pausedFrom;
         this.message = this.phase === 'piece' ? 'Выберите фигуру.' : '';
         return { moved: false };
       case 'new':
+        if (this.phase === 'paused' && !this.confirmNew) {
+          this.confirmNew = true;
+          this.message = 'Начать новую партию? Текущая закончится.';
+          return { moved: false };
+        }
+      // fallthrough
+      case 'new-yes':
+        this.confirmNew = false;
         this.game = new Chess();
         this.lastMove = null;
         this.selected = this.dest = null;

@@ -35,6 +35,20 @@ const settings = {
 };
 const ASSET_BASE = new URL('./', location.href).href;
 const SAVE_KEY = 'chess-gaze-pgn';
+const COPY_KEY = 'chess-gaze-pgn-copy';
+/** партию изменила другая вкладка: эта больше не перезаписывает общую запись, а хранит свою копию */
+let otherTab = false;
+addEventListener('storage', (e) => {
+  if (e.key !== SAVE_KEY || otherTab) return;
+  otherTab = true;
+  const b = document.createElement('div');
+  b.className = 'tab-warning';
+  b.textContent = 'Игра открыта ещё в одной вкладке. Ходы этой вкладки сохраняются отдельной копией — закройте лишнюю вкладку.';
+  document.body.append(b);
+});
+function saveGame(pgn: string) {
+  storage.set(otherTab ? COPY_KEY : SAVE_KEY, pgn);
+}
 
 const app = document.getElementById('app')!;
 const cursor = document.getElementById('cursor')!;
@@ -130,11 +144,36 @@ if (tracker) {
     // скрытая вкладка — камера выключается; при возвращении включается снова
     if (document.hidden) tracker.stop();
     else if (!tracker.active && cameraWanted) {
-      try { await tracker.startCamera(); } catch { /* покажется при следующем кадре */ }
+      try {
+        await tracker.startCamera();
+      } catch {
+        // камера не вернулась: честно сказать и дать повторить, а не показывать «Лицо не видно»
+        if (calibrator.ready) cameraLost();
+        else showSetup();
+      }
     }
   });
 }
 let cameraWanted = false;
+
+/** Камера не включилась после возвращения во вкладку: экран с кнопкой «Повторить». Партия сохранена. */
+function cameraLost() {
+  handler = null;
+  app.replaceChildren();
+  const s = el('div', 'screen');
+  s.append(el('p', 'big', 'Камера не включилась после возвращения. Партия сохранена.'));
+  const b = el('button', 'help', 'Повторить');
+  b.onclick = async () => {
+    try {
+      await tracker!.startCamera();
+      showGame();
+    } catch {
+      b.textContent = 'Не получилось — проверьте разрешение камеры и нажмите ещё раз';
+    }
+  };
+  s.append(b);
+  app.append(s);
+}
 
 function gaussian() {
   return Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
@@ -157,12 +196,19 @@ class GazeTargets {
   sel = new DwellSelector({ dwellMs: dwellMs(), snapPx: 120, refractoryMs: 600, graceMs: 400 });
   private els = new Map<string, HTMLElement>();
   private key = '';
+  /** положение целей читается из страницы не на каждом кадре, а при смене целей и раз в четверть секунды */
+  private rects: { id: string; rect: { x: number; y: number; w: number; h: number } }[] = [];
+  private rectsAt = -Infinity;
+  /** что уже записано в страницу: пишем только изменения */
+  private shown = new Map<string, string>();
 
   /** Задать цели. Если набор не изменился, накопленное удержание сохраняется. */
   set(els: Map<string, HTMLElement>, force = false) {
     const key = [...els.keys()].join('|');
     for (const [id, e] of this.els) if (!els.has(id) || els.get(id) !== e) this.clear(e);
     this.els = els;
+    this.rectsAt = -Infinity;
+    this.shown.clear();
     if (key !== this.key || force) this.sel.reset(performance.now(), true);
     this.key = key;
   }
@@ -173,17 +219,24 @@ class GazeTargets {
   }
 
   step(s: GazeSample): DwellFire | null {
-    const targets = [...this.els].map(([id, e]) => {
-      const r = e.getBoundingClientRect();
-      return { id, rect: { x: r.left, y: r.top, w: r.width, h: r.height } };
-    });
-    this.sel.setTargets(targets);
+    if (s.t - this.rectsAt > 250 || s.t < this.rectsAt) {
+      this.rects = [...this.els].map(([id, e]) => {
+        const r = e.getBoundingClientRect();
+        return { id, rect: { x: r.left, y: r.top, w: r.width, h: r.height } };
+      });
+      this.sel.setTargets(this.rects);
+      this.rectsAt = s.t;
+    }
     const fire = this.sel.update(s.t, s.point, s.features);
     for (const [id, e] of this.els) {
       const p = this.sel.progress(id);
+      const focus = this.sel.focused === id;
+      const v = `${p.toFixed(2)}|${focus}`;
+      if (this.shown.get(id) === v) continue;
+      this.shown.set(id, v);
       e.classList.toggle('dwelling', p > 0.03);
-      e.style.setProperty('--p', p.toFixed(3));
-      e.classList.toggle('focus', this.sel.focused === id);
+      e.style.setProperty('--p', p.toFixed(2));
+      e.classList.toggle('focus', focus);
     }
     return fire;
   }
@@ -199,8 +252,13 @@ function gameLayout() {
   return { S, cell: S / 8, boardX: left, boardY: Math.round((vh - S) / 2), panelX: left + S + 24, panelW, vh };
 }
 
+/** Размер клетки доски в том режиме, в котором будет игра (у плиток доска меньше). */
+function cellPx() {
+  return settings.ui === 'tiles' && settings.test !== 'accuracy' ? tilesGeometry(innerWidth, innerHeight, profile.side).S / 8 : gameLayout().cell;
+}
+
 function errorInCells(px: number) {
-  return px / gameLayout().cell;
+  return px / cellPx();
 }
 
 // ---------- экран: подготовка камеры ----------
@@ -541,7 +599,7 @@ function sendButton(): HTMLElement {
       const url = await issueUrl({
         screen: { w: innerWidth, h: innerHeight, dpr: devicePixelRatio },
         camera: tracker ? { w: tracker.video.videoWidth, h: tracker.video.videoHeight } : null,
-        cell: L.cell,
+        cell: cellPx(),
         calibration: (sessionData.calibration as PointRecording[]) ?? [],
         validation: (sessionData.validation as PointRecording[]) ?? [],
         validationMedians: (sessionData.validationMedians as number[]) ?? [],
@@ -665,8 +723,8 @@ function showResults(medians: number[]) {
       ? ` · оценка карты: ${Math.round(calibrator.selection.lopoMedian)} px (полная модель дала бы ${Math.round(calibrator.selection.lopoFull)} px)`
       : '') +
     `</small>`;
-  console.info('[calibration]', { medians, med, p80, cell: gameLayout().cell });
-  (window as any).__calibration = { medians, med, p80, cell: gameLayout().cell };
+  console.info('[calibration]', { medians, med, p80, cell: cellPx() });
+  (window as any).__calibration = { medians, med, p80, cell: cellPx() };
   const testing = settings.test === 'accuracy';
   halvesScreen(
     html,
@@ -715,7 +773,7 @@ function setPiece(sq: HTMLElement, piece: { type: string; color: string } | unde
 // ---------- экран: игра ----------
 const BTN_LABEL: Record<string, string> = {
   confirm: 'Подтвердить', change: 'Изменить', cancel: 'Отменить выбор', back: 'Назад ко всей доске',
-  pause: 'Пауза', resume: 'Продолжить', new: 'Новая игра',
+  pause: 'Пауза', resume: 'Продолжить', new: 'Новая игра', 'new-yes': 'Да, новая партия',
   'promo-q': 'Ферзь ♛︎', 'promo-r': 'Ладья ♜︎', 'promo-b': 'Слон ♝︎', 'promo-n': 'Конь ♞︎',
 };
 const BTN_CLASS: Record<string, string> = { confirm: 'primary', resume: 'primary', new: 'primary', pause: 'small', back: 'small', cancel: 'small' };
@@ -828,7 +886,7 @@ function showTilesGame() {
   // партия и шаг выбора переживают перерисовку экрана (смена размера окна, перекалибровку):
   // пауза не снимается сама, выбранная фигура не теряется
   if (!tilesSession) {
-    const c = new GameController({ needsZoom: () => false, save: (pgn) => storage.set(SAVE_KEY, pgn) }, storage.get(SAVE_KEY) ?? undefined);
+    const c = new GameController({ needsZoom: () => false, save: saveGame }, storage.get(SAVE_KEY) ?? undefined);
     tilesSession = {
       ctl: c,
       flow: new TileFlow(c),
@@ -859,10 +917,12 @@ function showTilesGame() {
   gt.sel.opts.dwellMs = dwellMs();
   // «думаю»: пока взгляд на доске, плитки ничего не выбирают
   const vr = viewport.getBoundingClientRect();
-  gt.sel.setIdle([{ x: vr.left + 20, y: vr.top + 20, w: vr.width - 40, h: vr.height - 40 }]);
+  gt.sel.setIdle([{ x: vr.left, y: vr.top, w: vr.width, h: vr.height }]);
   let tileById = new Map<string, Tile>();
-  let pending: { id: string; x: number; y: number; features: number[][] }[] = [];
+  let pending: { id: string; rect: { x: number; y: number; w: number; h: number }; features: number[][] }[] = [];
   let lastFocus: string | null = null;
+  /** номер отрисовки: моргание, начатое на прежнем экране, ничего не выбирает на новом */
+  let screenNo = 0;
   /** что сделали чёрные — словами и стрелкой, пока игрок не начал выбирать */
 
   function labels() {
@@ -874,6 +934,7 @@ function showTilesGame() {
       threats: profile.threats ? 'показывать' : 'не показывать',
       blink: profile.blink ? 'выбирает' : 'выключено',
       side: profile.side === 'right' ? 'справа' : 'слева',
+      breaks: profile.breakMin ? `каждые ${profile.breakMin} мин` : 'не предлагать',
     };
     flow.showStar = profile.hints !== 'off';
   }
@@ -992,6 +1053,7 @@ function showTilesGame() {
 
   function render(force = true) {
     labels();
+    screenNo++;
     flow.perPage = profile.size;
     // если игрок выбирает с клавиатуры, фокус после перерисовки остаётся на плитках
     const kbd = document.activeElement instanceof HTMLElement && document.activeElement.classList.contains('tile') ? document.activeElement.id : null;
@@ -1071,7 +1133,9 @@ function showTilesGame() {
   }
 
   function onActivate(id: string, fire: DwellFire | null) {
-    if (fire && fire.features.length) pending.push({ id, x: fire.center.x, y: fire.center.y, features: fire.features });
+    // уточняем карту только по шагам хода, выбранным взглядом; меню, настройки и мышь помощника не учат
+    const moveStep = /^(type|piece|move|promo):|^confirm$/.test(id);
+    if (fire && fire.features.length && moveStep) pending.push({ id, rect: fire.rect, features: fire.features });
     if (id === 'back') pending = pending.slice(0, -2); // «Назад» и ошибочный выбор перед ним не учим
     // партия, прерванная посреди игры, тоже попадает в историю
     if (id === 'new-yes' && ctl.game.history().length) addGame({ date: new Date().toISOString(), result: 'stopped', moves: Math.ceil(ctl.game.history().length / 2), level: botLevel() });
@@ -1079,7 +1143,8 @@ function showTilesGame() {
     const before = ctl.phase === 'confirm' ? { fen: ctl.game.fen(), from: ctl.selected!, to: ctl.dest!, promotion: ctl.promotion ?? undefined } : null;
     const { action } = flow.activate(id);
     if (id === 'confirm' && before) {
-      for (const p of pending) calibrator.addConfirmed(p.x, p.y, p.features);
+      // ход подтверждён взглядом — тогда и предыдущие шаги были намеренными
+      if (fire) for (const p of pending) calibrator.addConfirmedRect(p.rect, p.features);
       pending = [];
       T.botLine = '';
       T.botArrow = null;
@@ -1157,8 +1222,18 @@ function showTilesGame() {
         T.wasOver = false;
         break;
       case 'resume':
+        // любая пауза — это отдых: счёт времени начинается заново
         play.lastOffer = performance.now();
-        if (flow.breakOffer === null) play.activeMs = 0;
+        play.activeMs = 0;
+        break;
+      case 'later':
+        // «Позже»: следующее предложение не раньше чем через 15 минут игры
+        play.lastOffer = performance.now() + 10 * 60000;
+        play.activeMs = Math.max(0, profile.breakMin * 60000 - 15 * 60000);
+        break;
+      case 'breaks':
+        profile.breakMin = profile.breakMin === 15 ? 30 : profile.breakMin === 30 ? 0 : 15;
+        saveProf();
         break;
     }
     render();
@@ -1226,6 +1301,7 @@ function showTilesGame() {
   function maybeBreak() {
     const now = performance.now();
     if (settings.mouse && !params.has('breaks')) return;
+    if (!profile.breakMin) return; // игрок отключил предложения
     if (now - play.lastOffer < 5 * 60000) return;
     const recentAborts = aborts.filter((t) => now - t < 3 * 60000).length;
     const box = tileBox(G, profile.size);
@@ -1249,13 +1325,18 @@ function showTilesGame() {
   let peak = 0;
   let blinkStart: number | null = null;
   let blinkFocus: string | null = null;
+  let blinkScreen = -1;
   handler = (s) => {
-    if (lastT !== null && ctl.phase !== 'paused' && ctl.phase !== 'over') play.activeMs += Math.min(500, s.t - lastT);
-    lastT = s.t;
     const focusBefore = gt.sel.focused;
     const heldBefore = s.t - focusSince;
+    // моргание допустимо только там, где сейчас допустимо и удержание (не во время защитной паузы и т. п.)
+    const blinkAllowed = gt.sel.canSelect(focusBefore);
     const fire = gt.step(s);
     const st = gt.sel.state;
+    // время игры для перерывов: только пока глаза видны и игра ждёт выбора, без пауз и без отсутствия лица
+    if (lastT !== null && s.point && st !== 'lost' && st !== 'settling' && ctl.phase !== 'paused' && ctl.phase !== 'over' && ctl.phase !== 'bot')
+      play.activeMs += Math.min(500, s.t - lastT);
+    lastT = s.t;
     if (st !== lastState) {
       lastState = st;
       side.classList.toggle('resting', st === 'resting');
@@ -1274,8 +1355,8 @@ function showTilesGame() {
     }
     const f = gt.sel.focused;
     if (f !== lastFocus) {
-      // удержание набралось больше чем наполовину и сорвалось — признак усталости
-      if (lastFocus && peak > 0.5) aborts.push(s.t);
+      // удержание набралось больше чем наполовину и сорвалось само (не выбор, не доска, не потеря лица) — признак усталости
+      if (lastFocus && peak > 0.5 && !fire && st === 'ready') aborts.push(s.t);
       lastFocus = f;
       focusSince = s.t;
       peak = 0;
@@ -1287,14 +1368,16 @@ function showTilesGame() {
       if (s.status === 'blink') {
         if (blinkStart === null) {
           blinkStart = s.t;
-          blinkFocus = focusBefore && heldBefore >= 500 ? focusBefore : null;
+          blinkScreen = screenNo;
+          blinkFocus = blinkAllowed && heldBefore >= 500 ? focusBefore : null;
         }
       } else if (blinkStart !== null) {
         const dur = s.t - blinkStart;
         const id = blinkFocus;
         blinkStart = null;
         blinkFocus = null;
-        if (s.status === 'ok' && dur >= 450 && dur <= 1600 && id && tileById.has(id)) {
+        // экран за время моргания не должен смениться
+        if (s.status === 'ok' && dur >= 450 && dur <= 1600 && id && blinkScreen === screenNo && tileById.has(id)) {
           peak = 0;
           onActivate(id, null);
           return;
@@ -1359,7 +1442,7 @@ function showGame() {
     return dmin * gameLayout().cell < 2.2 * calibrator.errorP80();
   };
   const ctl = new GameController(
-    { needsZoom, save: (pgn) => storage.set(SAVE_KEY, pgn) },
+    { needsZoom, save: saveGame },
     storage.get(SAVE_KEY) ?? undefined,
   );
   (window as any).__game = ctl;

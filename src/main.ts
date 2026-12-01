@@ -8,6 +8,7 @@ import { percentile } from './gaze/regression';
 import { Tracker } from './gaze/tracker';
 import { SyntheticTracker } from './gaze/synthetic';
 import { FILES, GameController } from './game/controller';
+import { issueUrl } from './report';
 
 // ---------- настройки из адреса ----------
 const params = new URLSearchParams(location.search);
@@ -390,6 +391,39 @@ const sessionData: Record<string, unknown> = {
 (window as any).__session = sessionData;
 
 /** Кнопка для помощника: сохраняет записи калибровки и проверки в файл, чтобы разобрать их отдельно. */
+/** Кнопка «Отправить данные»: открывает на GitHub готовую заявку с данными, остаётся нажать Submit. */
+function sendButton(): HTMLElement {
+  const b = el('button', 'help send', 'Отправить данные Claude');
+  b.onclick = async (e) => {
+    e.stopPropagation();
+    // окно открываем сразу по нажатию, иначе браузер его заблокирует
+    const w = window.open('about:blank', '_blank');
+    try {
+      const L = gameLayout();
+      const url = await issueUrl({
+        screen: { w: innerWidth, h: innerHeight, dpr: devicePixelRatio },
+        camera: tracker ? { w: tracker.video.videoWidth, h: tracker.video.videoHeight } : null,
+        cell: L.cell,
+        calibration: (sessionData.calibration as PointRecording[]) ?? [],
+        validation: (sessionData.validation as PointRecording[]) ?? [],
+        validationMedians: (sessionData.validationMedians as number[]) ?? [],
+        selection: sessionData.selection ?? null,
+        accuracy: sessionData.accuracy ?? null,
+        calibLog: calibLog,
+        userAgent: navigator.userAgent,
+      });
+      if (w) w.location.href = url;
+      else location.href = url;
+      b.textContent = 'Открыто на GitHub — нажмите там Submit';
+    } catch (err) {
+      w?.close();
+      b.textContent = 'Не получилось, скачайте файл';
+      console.error(err);
+    }
+  };
+  return b;
+}
+
 function downloadButton(): HTMLElement {
   const b = el('button', 'help', 'Скачать данные калибровки');
   b.onclick = (e) => {
@@ -422,7 +456,7 @@ function halvesScreen(summaryHtml: string, left: [string, string], right: [strin
   if (!settings.mouse) {
     const row = el('div');
     row.style.marginTop = '8px';
-    row.append(downloadButton());
+    row.append(sendButton(), ' ', downloadButton());
     sum.append(row);
   }
   app.append(wrap, sum);
@@ -802,7 +836,15 @@ async function runAccuracyTest() {
     };
     const hits = valid.filter((p) => nearest(p) === name).length;
     const errs = valid.map((p) => Math.hypot(p.x - cx, p.y - cy) / L.cell);
-    rows.push({ square: name, hit: valid.length ? hits / valid.length : 0, medCells: percentile(errs, 0.5), frames: pts.length, withPoint: valid.length });
+    rows.push({
+      square: name,
+      hit: valid.length ? hits / valid.length : 0,
+      medCells: percentile(errs, 0.5),
+      frames: pts.length,
+      withPoint: valid.length,
+      target: [Math.round(cx), Math.round(cy)],
+      pred: valid.length ? [Math.round(percentile(valid.map((p) => p.x), 0.5)), Math.round(percentile(valid.map((p) => p.y), 0.5))] : null,
+    } as any);
   }
   (window as any).__accuracy = rows;
   sessionData.accuracy = rows;

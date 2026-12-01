@@ -115,3 +115,5 @@ table.acc td, table.acc th { padding: 3px 10px; border-bottom: 1px solid #444; }
 .scan-zone.focus { background: rgba(255, 210, 63, .22); border-color: var(--accent); }
 .scan-zone.dwelling::after { inset: auto; width: 90px; height: 90px; top: calc(50% + 40px); }
 .sq.scan-cur { outline: 8px solid var(--accent); outline-offset: -8px; z-index: 1; }
+
+button.help.send { background: #2f7a55; font-weight: 600; }

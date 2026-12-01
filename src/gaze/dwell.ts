@@ -37,7 +37,7 @@ export interface DwellOptions {
   settleMs?: number;
 }
 
-export type DwellState = 'ready' | 'resting' | 'lost' | 'settling';
+export type DwellState = 'ready' | 'resting' | 'lost' | 'settling' | 'thinking';
 
 export interface DwellFire {
   id: string;
@@ -56,6 +56,10 @@ function distToRect(px: number, py: number, r: Rect): number {
   const dx = Math.max(r.x - px, 0, px - (r.x + r.w));
   const dy = Math.max(r.y - py, 0, py - (r.y + r.h));
   return Math.hypot(dx, dy);
+}
+
+function overlaps(a: Rect, b: Rect): boolean {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
 
 /** Цель, на которую сейчас смотрят: та, что содержит точку, иначе ближайшая в радиусе притяжения. */
@@ -87,6 +91,9 @@ export class DwellSelector {
   private lastSeen = -Infinity;
   private blockedUntil = 0;
   private targets: Target[] = [];
+  /** зоны «думаю»: пока взгляд там, ничего не копится (например, доска) */
+  private idle: Rect[] = [];
+  private idleSince: number | null = null;
   private pendingId: string | null | undefined = undefined;
   private pendingSince = 0;
   /** цель, которую нужно «перевзвести» (уйти и вернуться) */
@@ -94,7 +101,12 @@ export class DwellSelector {
   private armCheck = false;
   /** где был взгляд в момент последнего выбора */
   private firePoint: { x: number; y: number } | null = null;
-  private awaySince: number | null = null;
+  /** где была выбранная цель: пока взгляд не ушёл оттуда, цели на этом месте не копятся */
+  private fireRect: Rect | null = null;
+  /** медленно сглаженная точка взгляда (~0,3 с): по ней видно, куда игрок действительно смотрит, без шума */
+  private slow: { x: number; y: number } | null = null;
+  private armZone: Rect | null = null;
+  private awayMs = 0;
   private visibleSince = 0;
   private lostLong = false;
   private _state: DwellState = 'ready';
@@ -114,6 +126,11 @@ export class DwellSelector {
     this.targets = targets;
   }
 
+  /** Зоны, где игрок просто смотрит и думает: взгляд там сбрасывает накопленное и ничего не выбирает. */
+  setIdle(rects: Rect[]) {
+    this.idle = rects;
+  }
+
   /** Сбросить всё накопленное (например, при смене экрана). */
   reset(tMs: number, refractory = true) {
     this.acc.clear();
@@ -122,7 +139,7 @@ export class DwellSelector {
     if (refractory) this.blockedUntil = tMs + this.opts.refractoryMs;
     this.armBlocked = null;
     this.armCheck = !!this.opts.rearm;
-    this.awaySince = null;
+    this.awayMs = 0;
   }
 
   /** Прогресс цели 0..1 для отрисовки кольца. */
@@ -150,6 +167,7 @@ export class DwellSelector {
             this.feats.clear();
           }
           this.lostLong = true;
+          this.slow = null;
         } else this.decayAll(dt, null);
         this._state = 'lost';
       }
@@ -161,7 +179,22 @@ export class DwellSelector {
       this.visibleSince = tMs;
     }
     this.lastSeen = tMs;
+    const k = this.slow ? 1 - Math.exp(-dt / 300) : 1;
+    this.slow = this.slow ? { x: this.slow.x + (point.x - this.slow.x) * k, y: this.slow.y + (point.y - this.slow.y) * k } : { ...point };
+    const sp = this.slow;
     const raw = pickTarget(this.targets, point.x, point.y, this.opts.snapPx, this.current);
+    const inIdle = raw === null && this.idle.some((r) => distToRect(point.x, point.y, r) === 0);
+    if (!inIdle) this.idleSince = null;
+    else this.idleSince ??= tMs;
+    // игрок изучает доску (взгляд там дольше 0,6 с, а не случайный скачок): выбор не идёт, накопленное сбрасывается
+    if (inIdle && tMs - this.idleSince! >= 600) {
+      this.acc.clear();
+      this.feats.clear();
+      this.current = null;
+      this.pendingId = undefined;
+      this._state = 'thinking';
+      return null;
+    }
     if (tMs < this.blockedUntil) {
       this.current = raw;
       this._state = 'resting';
@@ -177,16 +210,26 @@ export class DwellSelector {
     // перевзвод: цель под взглядом в момент смены шага заблокирована, пока взгляд с неё не уйдёт
     // блокируется только если взгляд так и остался там, где был при выборе
     if (this.armCheck) {
+      // взгляд всё ещё там, где только что был выбор? Тогда новые цели на этом месте ждут,
+      // пока взгляд уйдёт оттуда. Зона — прямоугольник выбранной цели, а не точка: так шум взгляда не обходит защиту
       this.armCheck = false;
-      const fp = this.firePoint;
-      this.armBlocked = fp && Math.hypot(point.x - fp.x, point.y - fp.y) < 90 ? raw : null;
+      // зона — круг вокруг точки выбора радиусом до 120 px (меньше для мелких целей), в виде квадрата
+      const fp = this.firePoint, fr = this.fireRect;
+      const r = fr ? Math.max(50, Math.min(120, 0.35 * Math.min(fr.w, fr.h))) : 0;
+      const z = fp && fr ? { x: fp.x - r, y: fp.y - r, w: 2 * r, h: 2 * r } : null;
+      this.armZone = z && distToRect(sp.x, sp.y, z) === 0 ? z : null;
+      this.awayMs = 0;
     }
-    if (this.armBlocked !== null) {
-      if (raw !== this.armBlocked) {
-        this.awaySince ??= tMs;
-        if (tMs - this.awaySince >= 300) this.armBlocked = null;
-      } else this.awaySince = null;
+    if (this.armZone) {
+      // сколько взгляд пробыл вне зоны; короткие возвраты из-за шума лишь немного убавляют
+      const away = distToRect(sp.x, sp.y, this.armZone) > 0;
+      this.awayMs = Math.max(0, this.awayMs + (away ? dt : -dt / 2));
+      if (this.awayMs >= 300) this.armZone = null;
     }
+    const zone = this.armZone;
+    const zoneRect = (id: string | null) => (id && zone ? this.targets.find((t) => t.id === id)?.rect ?? null : null);
+    const zr = zoneRect(raw);
+    this.armBlocked = zr && this.fireRect && overlaps(zr, this.fireRect) ? raw : null;
     const sw = this.opts.switchMs ?? 0;
     if (raw !== this.current) {
       if (this.pendingId !== raw) {
@@ -213,7 +256,8 @@ export class DwellSelector {
     if (v >= this.opts.dwellMs) {
       const t = this.targets.find((x) => x.id === id)!;
       const fire: DwellFire = { id, center: center(t.rect), features: this.feats.get(id) ?? [] };
-      this.firePoint = { ...point };
+      this.firePoint = { ...sp };
+      this.fireRect = { ...t.rect };
       this.reset(tMs, true);
       return fire;
     }

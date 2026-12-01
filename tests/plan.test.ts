@@ -1,0 +1,150 @@
+import { describe, expect, it } from 'vitest';
+import { Chess } from 'chess.js';
+import { GameController } from '../src/game/controller';
+import { TileFlow } from '../src/game/tiles';
+import { chooseTileSize, headCanMove, tilesGeometry } from '../src/game/layout';
+import { describeMove, grade, threatsTo } from '../src/game/explain';
+import { analyse } from '../src/game/bot';
+import { winStreak, type GameRecord } from '../src/profile';
+import { DwellSelector } from '../src/gaze/dwell';
+
+const make = (pgn?: string) => {
+  const ctl = new GameController({ needsZoom: () => false }, pgn);
+  return { ctl, flow: new TileFlow(ctl) };
+};
+const ids = (f: TileFlow) => f.tiles().options.map((t) => t.id);
+const nav = (f: TileFlow) => f.tiles().nav.map((t) => t.id);
+
+describe('автонастройка', () => {
+  const g = tilesGeometry(1470, 860);
+  it('точный взгляд — 6 плиток, средний — 4, плохой — по одной', () => {
+    expect(chooseTileSize(40, g)).toBe(6);
+    expect(chooseTileSize(100, g)).toBe(4);
+    expect(chooseTileSize(400, g)).toBe(1);
+  });
+  it('голова: поворот меньше ~5° — неподвижна', () => {
+    expect(headCanMove(0.03)).toBe(false);
+    expect(headCanMove(0.3)).toBe(true);
+  });
+});
+
+describe('плитки: размер страницы, пауза, отмена хода', () => {
+  it('по 4 плитки — восемь пешек на двух страницах', () => {
+    const { flow } = make();
+    flow.perPage = 4;
+    flow.activate('type:p');
+    expect(ids(flow)).toHaveLength(4);
+    flow.activate('more');
+    expect(ids(flow)).toEqual(['piece:e2', 'piece:f2', 'piece:g2', 'piece:h2']);
+  });
+
+  it('на паузе: «Продолжить» всегда в нижнем ряду, новая партия — только после подтверждения', () => {
+    const { ctl, flow } = make();
+    flow.activate('type:n');
+    flow.activate('piece:b1');
+    flow.activate('move:c3');
+    flow.activate('confirm');
+    ctl.applyBotMove({ from: 'e7', to: 'e5' });
+    flow.restart();
+    flow.activate('pause');
+    expect(nav(flow)[0]).toBe('resume');
+    expect(ids(flow)).toContain('undo');
+    flow.activate('more');
+    expect(nav(flow)[0]).toBe('resume');
+    expect(flow.activate('speed').action).toBe('speed');
+    flow.activate('new');
+    expect(ids(flow)).toEqual(['menu-main', 'new-yes']);
+    expect(ctl.game.history()).toHaveLength(2);
+    flow.activate('menu-main');
+    flow.activate('undo');
+    expect(ctl.game.history()).toHaveLength(0);
+    expect(ctl.phase).toBe('piece');
+  });
+
+  it('перерыв предлагает медленнее и крупнее', () => {
+    const { ctl, flow } = make();
+    flow.openBreak({ reason: 'tired', slower: true, bigger: true });
+    expect(ctl.phase).toBe('paused');
+    expect(ids(flow)).toEqual(['resume', 'slower', 'bigger', 'recal']);
+    flow.activate('resume');
+    expect(ctl.phase).toBe('piece');
+  });
+
+  it('совет можно выключить', () => {
+    const { flow } = make();
+    flow.suggest = { from: 'g1', to: 'f3' };
+    expect(flow.tiles().options.find((t) => t.id === 'type:n')!.star).toBe(true);
+    flow.showStar = false;
+    expect(flow.tiles().options.find((t) => t.id === 'type:n')!.star).toBe(false);
+  });
+});
+
+describe('слова для шахматиста', () => {
+  it('ход чёрных и угроза', () => {
+    const g = new Chess('rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1');
+    const m = g.move('Nf6');
+    expect(describeMove(g, m)).toBe('Чёрные: конь g8 → f6, угрожает пешке e4.');
+  });
+  it('незащищённая фигура под боем', () => {
+    // слон c4 атакован пешкой d5 — дешевле слона
+    const g = new Chess('4k3/8/8/3p4/2B5/8/8/4K3 w - - 0 1');
+    expect(threatsTo(g, 'w').map((t) => t.square)).toEqual(['c4']);
+  });
+  it('разбор: подставить слона — ошибка', () => {
+    const fen = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2';
+    const a = analyse(fen, { from: 'f1', to: 'a6' }, 3000)!;
+    expect(grade(a.lossCp)).toBe('mistake');
+    const ok = analyse(fen, { from: 'g1', to: 'f3' }, 3000)!;
+    expect(grade(ok.lossCp)).not.toBe('mistake');
+  });
+});
+
+describe('история и уровень', () => {
+  it('три победы подряд на уровне', () => {
+    const r = (result: GameRecord['result'], level = 2): GameRecord => ({ date: '', result, moves: 20, level });
+    expect(winStreak([r('loss'), r('win'), r('stopped'), r('win'), r('win')], 2)).toBe(3);
+    expect(winStreak([r('win'), r('draw')], 2)).toBe(0);
+  });
+});
+
+describe('«думаю»', () => {
+  it('пока взгляд на доске, плитка не выбирается и накопленное сбрасывается', () => {
+    const d = new DwellSelector({ dwellMs: 1000, snapPx: 40, refractoryMs: 0, graceMs: 300 });
+    d.setTargets([{ id: 'a', rect: { x: 600, y: 0, w: 200, h: 200 } }]);
+    d.setIdle([{ x: 0, y: 0, w: 500, h: 500 }]);
+    let t = 0;
+    for (; t < 700; t += 33) d.update(t, { x: 700, y: 100 });
+    expect(d.progress('a')).toBeGreaterThan(0.5);
+    // короткий скачок на доску не сбивает выбор, долгий взгляд — «думаю»
+    d.update(t, { x: 200, y: 200 });
+    expect(d.state).not.toBe('thinking');
+    for (const end = t + 700; t < end; t += 33) d.update(t, { x: 200, y: 200 });
+    expect(d.state).toBe('thinking');
+    expect(d.progress('a')).toBe(0);
+    let fired = null;
+    for (t += 33; t < 3000 && !fired; t += 33) fired = d.update(t, { x: 700, y: 100 });
+    expect(fired?.id).toBe('a');
+  });
+});
+
+describe('одно долгое смотрение не делает два выбора', () => {
+  it('шумный взгляд на месте выбора не подтверждает ход сам', () => {
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5) * 2;
+    const d = new DwellSelector({ dwellMs: 700, snapPx: 40, refractoryMs: 1500, graceMs: 400, switchMs: 250, rearm: true });
+    d.setTargets([{ id: 'move', rect: { x: 1056, y: 140, w: 368, h: 500 } }]);
+    let t = 0;
+    let fired = null;
+    for (; t < 4000 && !fired; t += 33) fired = d.update(t, { x: 1100 + rnd() * 60, y: 300 + rnd() * 60 });
+    expect(fired?.id).toBe('move');
+    // следующий экран: «Подтвердить» на всю сетку, игрок продолжает смотреть туда же
+    d.setTargets([{ id: 'confirm', rect: { x: 672, y: 140, w: 752, h: 500 } }]);
+    d.reset(t, true);
+    let again = null;
+    for (const end = t + 8000; t < end && !again; t += 33) again = d.update(t, { x: 1100 + rnd() * 60, y: 300 + rnd() * 60 });
+    expect(again).toBeNull();
+    // перевёл взгляд — теперь можно подтвердить
+    for (const end = t + 4000; t < end && !again; t += 33) again = d.update(t, { x: 850 + rnd() * 60, y: 450 + rnd() * 60 });
+    expect(again?.id).toBe('confirm');
+  });
+});

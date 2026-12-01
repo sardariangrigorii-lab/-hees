@@ -12,6 +12,32 @@ const ACC: Record<string, string> = { k: 'короля', q: 'ферзя', r: 'л
 const ORDER = ['p', 'n', 'b', 'r', 'q', 'k'];
 export const PER_PAGE = 6;
 
+/** Подписи текущих настроек для плиток паузы. */
+export interface MenuLabels {
+  speed: string;
+  level: string;
+  hints: string;
+  size: string;
+  threats: string;
+  blink: string;
+  side: string;
+}
+
+/** Что предложить в перерыве. */
+export interface BreakOffer {
+  slower: boolean;
+  bigger: boolean;
+  reason: 'time' | 'tired' | 'errors';
+}
+
+/** Экран внутри паузы. */
+export type Menu = 'main' | 'break' | 'confirm-new';
+
+/** Действие, которое выполняет сама игра (настройка, перекалибровка и т. п.). */
+export type Action =
+  | 'speed' | 'level' | 'hints' | 'size' | 'threats' | 'blink' | 'side'
+  | 'recal' | 'undo' | 'new' | 'level-up' | 'slower' | 'bigger' | 'resume';
+
 export interface Tile {
   id: string;
   label: string;
@@ -38,13 +64,29 @@ export class TileFlow {
   page = 0;
   /** рекомендуемый ход для подсказки (считает бот за белых) */
   suggest: { from: string; to: string } | null = null;
-  /** подпись текущей скорости для плитки на паузе */
-  speedLabel = '';
+  /** сколько плиток с вариантами на экране: 6 (2×3), 4 (2×2) или 1 */
+  perPage = PER_PAGE;
+  /** подписи настроек на паузе */
+  labels: MenuLabels = { speed: '', level: '', hints: '', size: '', threats: '', blink: '', side: '' };
+  menu: Menu = 'main';
+  breakOffer: BreakOffer | null = null;
+  /** после партии: предложить бота сильнее */
+  offerLevelUp = false;
+  /** показывать ли совет звёздочкой */
+  showStar = true;
   /** какие шаги были пропущены, потому что вариант был один — чтобы «Назад» вёл куда надо */
   private skipped = { type: false, piece: false };
 
   constructor(public ctl: GameController) {
     this.restart();
+  }
+
+  /** Открыть перерыв (по времени или при усталости). */
+  openBreak(offer: BreakOffer) {
+    if (this.ctl.phase !== 'paused') this.ctl.activate('btn:pause');
+    this.menu = 'break';
+    this.breakOffer = offer;
+    this.page = 0;
   }
 
   /** Начать выбор заново (после хода, новой партии и т. п.). */
@@ -120,12 +162,19 @@ export class TileFlow {
         squares: this.ctl.dest ? [this.ctl.dest] : [],
       }));
     }
+    if (ph === 'paused') return this.menuOptions();
+    if (ph === 'over') {
+      const out: Tile[] = [{ id: 'new', label: 'Новая партия', squares: [], primary: true }];
+      if (this.offerLevelUp) out.push({ id: 'level-up', label: 'Бот сильнее', sub: 'и новая партия', squares: [] });
+      if (this.ctl.game.history().length) out.push({ id: 'undo', label: 'Вернуть ход', sub: 'продолжить партию', squares: [] });
+      return out;
+    }
     if (ph !== 'piece') return [];
     const g = this.ctl.game;
     if (this.step === 'type') {
       return this.types().map((t) => {
         const ps = this.piecesOf(t);
-        const star = !!this.suggest && ps.includes(this.suggest.from);
+        const star = this.showStar && !!this.suggest && ps.includes(this.suggest.from);
         return { id: `type:${t}`, label: ps.length > 1 ? PLURAL[t] : NAME[t], sub: ps.length > 1 ? `${ps.length} шт.` : ps[0], glyph: t, squares: ps, star };
       });
     }
@@ -136,7 +185,7 @@ export class TileFlow {
         sub: `${this.ctl.legalDests(s).length} ход.`,
         glyph: this.type!,
         squares: [s, ...this.ctl.legalDests(s)],
-        star: this.suggest?.from === s,
+        star: this.showStar && this.suggest?.from === s,
       }));
     }
     if (this.step === 'move' && this.from) {
@@ -144,13 +193,45 @@ export class TileFlow {
       return this.ctl
         .legalDests(this.from)
         .sort(bySquare)
-        .map((to) => ({ ...this.moveTile(this.from!, to), star: this.suggest?.from === this.from && this.suggest?.to === to }));
+        .map((to) => ({ ...this.moveTile(this.from!, to), star: this.showStar && this.suggest?.from === this.from && this.suggest?.to === to }));
     }
     return [];
   }
 
+  private menuOptions(): Tile[] {
+    if (this.menu === 'confirm-new') {
+      return [
+        { id: 'menu-main', label: 'Нет, вернуться', squares: [], primary: true },
+        { id: 'new-yes', label: 'Да, новая партия', sub: 'эта партия закончится', squares: [] },
+      ];
+    }
+    if (this.menu === 'break') {
+      const o = this.breakOffer;
+      const out: Tile[] = [{ id: 'resume', label: 'Продолжить', sub: 'когда отдохнёте', squares: [], primary: true }];
+      if (o?.slower) out.push({ id: 'slower', label: 'Медленнее', sub: 'дольше держать взгляд', squares: [] });
+      if (o?.bigger) out.push({ id: 'bigger', label: 'Плитки крупнее', squares: [] });
+      out.push({ id: 'recal', label: 'Настроить заново', sub: 'калибровка, 1 минута', squares: [] });
+      return out;
+    }
+    const L = this.labels;
+    const out: Tile[] = [];
+    if (this.ctl.game.history().length) out.push({ id: 'undo', label: 'Вернуть ход', sub: 'свой и ответ чёрных', squares: [] });
+    out.push(
+      { id: 'level', label: 'Сила бота', sub: L.level, squares: [] },
+      { id: 'hints', label: 'Подсказки', sub: L.hints, squares: [] },
+      { id: 'speed', label: 'Скорость', sub: L.speed, squares: [] },
+      { id: 'size', label: 'Плитки', sub: L.size, squares: [] },
+      { id: 'threats', label: 'Угрозы', sub: L.threats, squares: [] },
+      { id: 'blink', label: 'Моргание', sub: L.blink, squares: [] },
+      { id: 'side', label: 'Плитки', sub: L.side, squares: [] },
+      { id: 'recal', label: 'Настроить заново', sub: 'калибровка', squares: [] },
+      { id: 'new', label: 'Новая партия', squares: [] },
+    );
+    return out;
+  }
+
   pages(): number {
-    return Math.max(1, Math.ceil(this.options().length / PER_PAGE));
+    return Math.max(1, Math.ceil(this.options().length / this.perPage));
   }
 
   /** Все плитки на экране: до 6 вариантов и ряд управления. */
@@ -164,33 +245,53 @@ export class TileFlow {
         nav: [{ id: 'back', label: 'Назад', sub: 'выбрать другой ход', squares: [] }],
       };
     }
-    if (ph === 'paused') {
-      return {
-        options: [{ id: 'resume', label: 'Продолжить', squares: [], primary: true }],
-        nav: [
-          { id: 'speed', label: 'Скорость', sub: this.speedLabel, squares: [] },
-          { id: 'new', label: 'Новая игра', squares: [] },
-        ],
-      };
-    }
-    if (ph === 'over') return { options: [{ id: 'new', label: 'Новая игра', squares: [], primary: true }], nav: [] };
     if (ph === 'bot') return { options: [], nav: [] };
 
     const all = this.options();
     const pages = this.pages();
     if (this.page >= pages) this.page = 0;
-    const options = all.slice(this.page * PER_PAGE, this.page * PER_PAGE + PER_PAGE);
-    const canBack = ph === 'promo' || (this.step === 'piece' && !this.skipped.type) || this.step === 'move' && !(this.skipped.type && this.skipped.piece);
+    const options = all.slice(this.page * this.perPage, this.page * this.perPage + this.perPage);
+    const canBack =
+      ph === 'promo' ||
+      (ph === 'piece' && ((this.step === 'piece' && !this.skipped.type) || (this.step === 'move' && !(this.skipped.type && this.skipped.piece))));
+    // на паузе «Продолжить» всегда на месте, на какой бы странице настроек игрок ни был
+    if (ph === 'paused' && this.menu === 'main') nav.push({ id: 'resume', label: 'Продолжить', squares: [], primary: true });
     if (canBack) nav.push({ id: 'back', label: 'Назад', squares: [] });
     if (pages > 1) nav.push({ id: 'more', label: 'Ещё ▶', sub: `стр. ${this.page + 1} из ${pages}`, squares: [] });
-    if (ph === 'piece' && this.step === 'type') nav.push({ id: 'pause', label: 'Пауза', squares: [] });
+    if (ph === 'piece' && this.step === 'type') nav.push({ id: 'pause', label: 'Пауза', sub: 'настройки', squares: [] });
     return { options, nav };
   }
 
   /** Выбор плитки. moved=true — ход сделан, нужен ответ бота. */
-  activate(id: string): { moved: boolean } {
+  activate(id: string): { moved: boolean; action?: Action } {
     const [kind, val] = id.split(':');
     switch (kind) {
+      case 'speed':
+      case 'level':
+      case 'hints':
+      case 'size':
+      case 'threats':
+      case 'blink':
+      case 'side':
+      case 'slower':
+      case 'bigger':
+      case 'recal':
+        return { moved: false, action: kind };
+      case 'undo':
+        this.ctl.undo();
+        this.menu = 'main';
+        this.restart();
+        return { moved: false, action: 'undo' };
+      case 'menu-main':
+        this.menu = 'main';
+        this.page = 0;
+        return { moved: false };
+      case 'new-yes':
+      case 'level-up':
+        this.ctl.activate('btn:new');
+        this.menu = 'main';
+        this.restart();
+        return { moved: false, action: kind === 'level-up' ? 'level-up' : 'new' };
       case 'type':
         this.type = val;
         this.step = 'piece';
@@ -223,20 +324,30 @@ export class TileFlow {
         return this.back();
       case 'pause':
         this.ctl.activate('btn:pause');
+        this.menu = 'main';
+        this.page = 0;
         return { moved: false };
       case 'resume':
         this.ctl.activate('btn:resume');
+        this.menu = 'main';
+        this.breakOffer = null;
         this.restart();
-        return { moved: false };
+        return { moved: false, action: 'resume' };
       case 'new':
+        if (this.ctl.phase === 'paused') {
+          // посреди партии — только после подтверждения, чтобы не потерять её случайно
+          this.menu = 'confirm-new';
+          this.page = 0;
+          return { moved: false };
+        }
         this.ctl.activate('btn:new');
         this.restart();
-        return { moved: false };
+        return { moved: false, action: 'new' };
     }
     return { moved: false };
   }
 
-  private back(): { moved: false } {
+  private back(): { moved: boolean } {
     const ph = this.ctl.phase;
     this.page = 0;
     if (ph === 'confirm' || ph === 'promo') {

@@ -118,24 +118,63 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   await page.goto(base + '?mouse=1&dwell=700&noise=120');
   await page.waitForSelector('#tile-type-n');
   await page.waitForTimeout(800);
-  await lookAt(page, '#tile-type-n', 2700);
+  await lookAt(page, '#tile-type-n', 3000);
   check(await page.isVisible('#tile-piece-b1'), 'плитка «Конь» открывает выбор коня');
-  await lookAt(page, '#tile-piece-b1', 2700);
+  await lookAt(page, '#tile-piece-b1', 3000);
   check(await page.isVisible('#tile-move-c3'), 'плитка «Конь b1» показывает ходы');
   await page.mouse.move(1100, 300);
   await page.waitForTimeout(200);
-  await lookAt(page, '#tile-move-c3', 2700);
+  await lookAt(page, '#tile-move-c3', 3000);
   check((await phase(page)) === 'confirm', 'плитка «→ c3» просит подтверждения');
   await page.screenshot({ path: out + 'tiles-confirm.png' });
-  await lookAt(page, '#tile-back', 2700);
+  await lookAt(page, '#tile-back', 3000);
   check((await phase(page)) === 'piece' && (await page.isVisible('#tile-move-c3')), '«Назад» возвращает к ходам коня');
-  await lookAt(page, '#tile-move-c3', 2700);
-  await lookAt(page, '#tile-confirm', 2700);
+  await lookAt(page, '#tile-move-c3', 3000);
+  await lookAt(page, '#tile-confirm', 3000);
   check((await page.evaluate(() => window.__game.game.get('c3')?.type)) === 'n', 'конь на c3 после «Подтвердить»');
   await page.waitForFunction(() => window.__game.game.history().length === 2, null, { timeout: 15000 });
   await page.waitForTimeout(300);
   check(await page.isVisible('#tile-type-p'), `бот ответил ${await page.evaluate(() => window.__game.game.history()[1])}, снова выбор фигуры`);
   await page.screenshot({ path: out + 'tiles.png' });
+  check(errors.length === 0, `нет ошибок на странице ${errors.join('; ')}`);
+  await page.close();
+}
+
+// 2г. Новое: ход чёрных словами, «думаю», пауза с настройками, «Вернуть ход», крупные плитки слева
+{
+  const page = await browser.newPage({ viewport: { width: 1440, height: 820 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.addInitScript(() => localStorage.clear());
+  await page.goto(base + '?mouse=1&dwell=600');
+  await page.waitForSelector('#tile-type-n');
+  await page.waitForTimeout(800);
+  // взгляд на доске: плитки ничего не выбирают
+  await page.mouse.move(300, 400, { steps: 5 });
+  await page.waitForTimeout(2500);
+  check(await page.evaluate(() => window.__flow.step === 'type'), 'взгляд на доске ничего не выбирает («думаю»)');
+  check(await page.locator('.viewport.thinking').count() === 1, 'на доске видна надпись «Думаете»');
+  for (const id of ['#tile-type-n', '#tile-piece-g1', '#tile-move-f3', '#tile-confirm']) {
+    await page.mouse.move(300, 400, { steps: 3 });
+    await page.waitForTimeout(450);
+    await lookAt(page, id, 2900);
+  }
+  await page.waitForFunction(() => window.__game.game.history().length === 2 && window.__game.phase === 'piece', null, { timeout: 15000 });
+  await page.waitForTimeout(400);
+  const news = await page.locator('.tiles-news').innerText().catch(() => '');
+  check(/^Чёрные: /.test(news), `ход чёрных словами: «${news}»`);
+  check(await page.locator('.arrow-line.bot').count() === 1, 'стрелка хода чёрных на доске');
+  await lookAt(page, '#tile-pause', 2900);
+  check((await phase(page)) === 'paused', 'пауза открывает настройки');
+  await page.screenshot({ path: out + 'pause.png' });
+  await lookAt(page, '#tile-size', 2900);
+  check(await page.evaluate(() => JSON.parse(localStorage.getItem('chess-gaze-profile')).size) === 4, 'плитка «Плитки» делает их крупнее (4 на экране)');
+  await page.mouse.move(300, 400, { steps: 3 });
+  await page.waitForTimeout(450);
+  await lookAt(page, '#tile-undo', 2900);
+  check(await page.evaluate(() => window.__game.game.history().length) === 0 && (await phase(page)) === 'piece', '«Вернуть ход» снимает свой ход и ответ');
+  check(await page.locator('.tiles-grid[data-size="4"]').count() === 1, 'сетка на 4 плитки');
+  await page.screenshot({ path: out + 'tiles-4.png' });
   check(errors.length === 0, `нет ошибок на странице ${errors.join('; ')}`);
   await page.close();
 }

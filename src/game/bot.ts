@@ -186,3 +186,40 @@ export function chooseMove(fen: string, level: 1 | 2 | 3, random: () => number =
   const pick = ok[Math.floor(random() * ok.length)];
   return { from: pick.m.from, to: pick.m.to, promotion: pick.m.promotion, san: pick.m.san };
 }
+
+export interface Analysis {
+  bestSan: string;
+  bestCaptured?: string;
+  /** насколько ход игрока хуже лучшего, в сотых пешки (0 — не хуже) */
+  lossCp: number;
+}
+
+/** Разбор хода игрока: сравнение с лучшим ходом на глубине 2 (для подсказок «обучение»). */
+export function analyse(fen: string, played: { from: string; to: string; promotion?: string }, timeMs = 1500): Analysis | null {
+  const game = new Chess(fen);
+  const moves = orderMoves(game.moves({ verbose: true }));
+  const mine = moves.find((m) => m.from === played.from && m.to === played.to && (!m.promotion || m.promotion === (played.promotion ?? 'q')));
+  if (!mine) return null;
+  const s: Search = { nodes: 0, deadline: performance.now() + timeMs };
+  const exact = (m: Move, depth: number) => {
+    game.move(m);
+    try {
+      return -negamax(game, depth - 1, -Infinity, Infinity, 1, s);
+    } finally {
+      game.undo();
+    }
+  };
+  let result: Analysis | null = null;
+  for (let depth = 1; depth <= 2; depth++) {
+    try {
+      const scored = scoreRoot(game, moves, depth, 11, s);
+      const best = scored[0];
+      const playedV = best.m === mine ? best.v : exact(mine, depth);
+      result = { bestSan: best.m.san, bestCaptured: best.m.captured, lossCp: Math.max(0, best.v - playedV) };
+    } catch (e) {
+      if (!(e instanceof Timeout)) throw e;
+      break;
+    }
+  }
+  return result;
+}

@@ -1,15 +1,18 @@
 :root {
-  --bg: #1d2129;
-  --fg: #f2f2f2;
-  --muted: #a9b0bb;
-  --light: #e9d8b4;
-  --dark: #a97c50;
-  --accent: #ffd23f;
-  --ok: #4cc38a;
-  --bad: #ef6461;
-  --panel: #2a303b;
-  --btn: #3a4352;
-  --ring: #ffd23f;
+  /* спокойная тёмная тема: мягкий фон без чистого чёрного, высокий контраст текста,
+     один тёплый цвет внимания (выделение), зелёный — «да», красный — только опасность */
+  --bg: #171b22;
+  --fg: #f3f5f8;
+  --muted: #b4bcc8;
+  --light: #ead9b6;
+  --dark: #a8794b;
+  --accent: #ffcf4a;
+  --ok: #3fae7c;
+  --bad: #e0605a;
+  --info: #6fb6ff;
+  --panel: #232a35;
+  --btn: #2f3845;
+  --ring: #ffcf4a;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -127,7 +130,7 @@ button.help.send { background: #2f7a55; font-weight: 600; }
 .tiles-nav { flex: 1; display: flex; gap: 16px; min-height: 0; }
 .tile { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
   background: var(--btn); border-radius: 18px; user-select: none; cursor: pointer; overflow: hidden; }
-.tile.primary { background: #2f7a55; }
+.tile.primary { background: #2e7352; }
 .tile.focus { outline: 6px solid var(--accent); outline-offset: -6px; }
 .tile-glyph { font-size: clamp(40px, 6vh, 72px); line-height: 1; color: #fff; text-shadow: 0 0 2px #000; }
 .tile-label { font-size: clamp(22px, 3vh, 38px); font-weight: 700; }
@@ -150,3 +153,33 @@ svg.arrow { position: absolute; inset: 0; width: 100%; height: 100%; pointer-eve
 .tiles-side.resting .tile { opacity: .45; }
 .tiles-side.lost .tile { opacity: .3; }
 .banner.calm { background: #2f7a55; }
+
+/* размеры сетки плиток */
+.tiles-grid[data-size="1"] { grid-template-columns: 1fr; }
+.tiles-grid[data-size="1"] .tile-label { font-size: clamp(30px, 5vh, 56px); }
+.tiles-grid[data-size="1"] .tile-glyph { font-size: clamp(60px, 10vh, 120px); }
+.tiles-grid[data-size="4"] .tile-label { font-size: clamp(26px, 3.6vh, 44px); }
+.tiles-grid[data-size="4"] .tile-glyph { font-size: clamp(48px, 7.5vh, 88px); }
+.tile { border: 2px solid rgba(255, 255, 255, .06); }
+
+/* строка состояния: что сделали чёрные, совет тренера, угрозы */
+.tiles-news { font-size: clamp(17px, 1.7vw, 24px); font-weight: 500; color: var(--info); margin-bottom: 4px; }
+.tiles-coach { font-size: clamp(16px, 1.5vw, 22px); font-weight: 500; color: #cfe3d6; margin-bottom: 4px; }
+.tiles-threat { font-size: clamp(16px, 1.5vw, 22px); font-weight: 600; color: #ffb3ae; margin-bottom: 4px; }
+
+/* угроза: красная рамка без заливки, ничего не мигает */
+.sq.threat { box-shadow: inset 0 0 0 5px rgba(224, 96, 90, .95); }
+.sq.threat.peek { box-shadow: inset 0 0 0 5px rgba(224, 96, 90, .95), inset 0 0 0 999px rgba(76, 195, 138, .28); }
+/* ход чёрных — голубая стрелка, отличается от жёлтой стрелки своего хода */
+.arrow-line.bot { stroke: rgba(111, 182, 255, .85); }
+.arrow-head.bot { fill: rgba(111, 182, 255, .95); }
+
+/* «думаю»: игрок смотрит на доску, плитки ждут */
+.thinking-badge { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); padding: 6px 14px; border-radius: 10px;
+  background: rgba(23, 27, 34, .78); color: var(--fg); font-size: 16px; opacity: 0; transition: opacity .4s; pointer-events: none; }
+.viewport.thinking .thinking-badge { opacity: 1; }
+.tiles-side.thinking .tile { opacity: .6; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}

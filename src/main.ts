@@ -1,5 +1,6 @@
 // Точка входа: экраны настройки, калибровки, результатов, игры и проверки точности.
 
+import { Chess } from 'chess.js';
 import { Calibrator, type PointRecording } from './gaze/calibrator';
 import { DwellSelector, type DwellFire } from './gaze/dwell';
 import { GazeSmoother, type Point } from './gaze/filter';
@@ -10,6 +11,10 @@ import { SyntheticTracker } from './gaze/synthetic';
 import { FILES, GameController } from './game/controller';
 import { issueUrl } from './report';
 import { NAME, TileFlow, type Tile } from './game/tiles';
+import { addGame, HINTS_LABEL, LEVEL_LABEL, loadHistory, loadProfile, removeLastGame, saveProfile, SIZE_LABEL, SPEEDS, summary, winStreak } from './profile';
+import { biggerSize, chooseTileSize, headCanMove, tileBox, tilesGeometry } from './game/layout';
+import { coachText, describeMove, grade, sanRu, threatsTo, threatText, type Grade } from './game/explain';
+import type { Analysis } from './game/bot';
 
 // ---------- настройки из адреса ----------
 const params = new URLSearchParams(location.search);
@@ -59,38 +64,28 @@ interface GazeSample {
 }
 
 const calibrator = new Calibrator();
-// скорость выбора: сколько держать взгляд на плитке
-const SPEEDS = [
-  { id: 'slow', label: 'медленно', ms: 2500 },
-  { id: 'mid', label: 'средне', ms: 2000 },
-  { id: 'fast', label: 'быстро', ms: 1300 },
-];
-const SPEED_KEY = 'chess-gaze-speed';
+// профиль игрока: режим, скорость, размер плиток, подсказки — всё сохраняется
+const profile = loadProfile();
+const saveProf = () => saveProfile(profile);
 function speed() {
-  let id = 'mid';
-  try { id = localStorage.getItem(SPEED_KEY) ?? 'mid'; } catch { /* по умолчанию */ }
-  return SPEEDS.find((s) => s.id === id) ?? SPEEDS[1];
+  return SPEEDS.find((s) => s.id === profile.speed) ?? SPEEDS[1];
 }
 function nextSpeed() {
   const i = (SPEEDS.indexOf(speed()) + 1) % SPEEDS.length;
-  try { localStorage.setItem(SPEED_KEY, SPEEDS[i].id); } catch { /* без сохранения */ }
+  profile.speed = SPEEDS[i].id;
+  saveProf();
   return SPEEDS[i];
 }
 const dwellMs = () => settings.dwellMs || speed().ms;
-const INPUT_KEY = 'chess-gaze-input';
+const botLevel = (): 1 | 2 | 3 => (params.has('level') ? settings.level : profile.level);
+/** Каким способом управлять: адрес > выбор помощника > что намерила автонастройка. */
 function inputMode(): 'eyes' | 'head' {
   if (settings.input) return settings.input;
-  try {
-    // по умолчанию голова + глаза: поворот головы камера видит намного точнее
-    return localStorage.getItem(INPUT_KEY) === 'eyes' ? 'eyes' : 'head';
-  } catch {
-    return 'head';
-  }
+  if (profile.input !== 'auto') return profile.input;
+  return profile.headMoves === false ? 'eyes' : 'head';
 }
-function setInputMode(m: 'eyes' | 'head') {
-  settings.input = m;
-  try { localStorage.setItem(INPUT_KEY, m); } catch { /* без сохранения */ }
-}
+/** Нужно ли перед калибровкой проверить, двигается ли голова. */
+const needHeadTest = () => !settings.input && profile.input === 'auto';
 // сильное сглаживание: спокойная точка важнее скорости, плитки большие
 const smoother = new GazeSmoother(0.35, 0.002);
 let handler: ((s: GazeSample) => void) | null = null;
@@ -222,15 +217,26 @@ async function showSetup() {
   const go = el('button', 'help', 'Начать калибровку');
   const fs = el('button', 'help', 'На весь экран');
   const modeBtn = el('button', 'help');
+  const MODE_TEXT = {
+    auto: 'Управление: игра подберёт сама',
+    head: 'Управление: голова + глаза',
+    eyes: 'Управление: только глаза',
+  };
   const showMode = () => {
-    modeBtn.textContent = inputMode() === 'head' ? 'Управление: голова + глаза (нажмите, чтобы сменить)' : 'Управление: только глаза (нажмите, чтобы сменить)';
+    modeBtn.textContent = (settings.input ? MODE_TEXT[settings.input] : MODE_TEXT[profile.input]) + ' (нажмите, чтобы сменить)';
+    const m = settings.input || profile.input;
     hint.textContent =
-      inputMode() === 'head'
-        ? 'Сядьте прямо, 50–70 см от экрана. Наводите на цель кончик носа, как указкой, — небольшими поворотами головы.'
-        : 'Сядьте прямо, лицо примерно в 50–70 см от экрана, свет спереди. Во время игры старайтесь не двигать головой.';
+      'Свет спереди, экран на уровне глаз, 50–70 см. ' +
+      (m === 'auto'
+        ? 'Сначала игра проверит, удобно ли вам поворачивать голову, и подберёт управление.'
+        : m === 'head'
+          ? 'Наводите на цель кончик носа, как указкой, — небольшими поворотами головы.'
+          : 'Голову держите спокойно, выбирайте только глазами.');
   };
   modeBtn.onclick = () => {
-    setInputMode(inputMode() === 'head' ? 'eyes' : 'head');
+    settings.input = '';
+    profile.input = profile.input === 'auto' ? 'head' : profile.input === 'head' ? 'eyes' : 'auto';
+    saveProf();
     showMode();
   };
   const speedBtn = el('button', 'help', `Скорость выбора: ${speed().label}`);
@@ -368,6 +374,26 @@ async function recordPoints(points: [number, number][], dot: HTMLElement, note: 
   return recs;
 }
 
+/**
+ * Автонастройка, шаг «голова»: точка слева и справа. Кто может — поворачивает голову, кто нет — только смотрит.
+ * Возвращает размах поворота (синус угла) или null, если лица почти не было видно.
+ */
+async function headTest(dot: HTMLElement, note: HTMLElement): Promise<number | null> {
+  const med: number[] = [];
+  for (const fx of [0.1, 0.9]) {
+    dot.classList.remove('shrink');
+    dot.style.left = `${fx * innerWidth}px`;
+    dot.style.top = `${innerHeight / 2}px`;
+    note.textContent = 'Если удобно, поверните голову к точке. Если нет — просто посмотрите на неё.';
+    await sleep(1600);
+    dot.classList.add('shrink');
+    const { features } = await collect(1500, 3000, 10);
+    if (features.length < 4) return null;
+    med.push(percentile(features.map((f) => f[9]), 0.5));
+  }
+  return Math.abs(med[0] - med[1]);
+}
+
 async function runCalibration() {
   cursorVisible = false;
   app.replaceChildren();
@@ -381,6 +407,22 @@ async function runCalibration() {
   await sleep(600);
 
   calibLog.length = 0;
+  if (needHeadTest()) {
+    const range = await headTest(dot, note);
+    if (range !== null) {
+      profile.headMoves = headCanMove(range);
+      saveProf();
+    }
+    sessionData.headTest = { range, headMoves: profile.headMoves };
+    dot.classList.remove('shrink');
+    dot.style.left = `${innerWidth / 2}px`;
+    dot.style.top = `${innerHeight / 2}px`;
+    note.textContent =
+      inputMode() === 'head'
+        ? 'Голова поворачивается — будем управлять головой и глазами.'
+        : 'Хорошо, будем выбирать только глазами.';
+    await sleep(2200);
+  }
   calibrator.mode = inputMode();
   sessionData.input = calibrator.mode;
   const before = stats.total;
@@ -551,15 +593,30 @@ function modeText() {
   return p80 < cell * 0.9 ? 'Прямой выбор клеток.' : 'Выбор в два шага: сначала четверть доски, потом клетка.';
 }
 
+function tilesModeText() {
+  const how = inputMode() === 'head' ? 'голова + глаза' : 'только глаза';
+  return `Управление: ${how}. Плитки: ${SIZE_LABEL[profile.size]}. Всё можно поменять на паузе.`;
+}
+
 function showResults(medians: number[]) {
   const med = calibrator.errorMedian();
   const p80 = calibrator.errorP80();
+  // автонастройка: самые мелкие плитки, в которые взгляд ещё уверенно попадает
+  if (settings.ui === 'tiles' && !profile.sizeManual) {
+    profile.size = chooseTileSize(p80, tilesGeometry(innerWidth, innerHeight, profile.side));
+    saveProf();
+  }
   const cells = errorInCells(med);
-  const verdict =
-    cells < 0.5 ? 'Отличная точность.' : cells < 1.2 ? 'Хорошая точность.' : cells < 2.5 ? 'Средняя точность, игра поможет увеличением.' : 'Точность низкая, лучше откалибровать ещё раз.';
+  const verdict = settings.ui === 'tiles'
+    ? profile.size === 6
+      ? 'Хорошая точность.'
+      : profile.size === 4
+        ? 'Средняя точность — плитки будут крупнее.'
+        : 'Камера видит взгляд неточно — плитки будут по одной. Можно откалибровать ещё раз при лучшем свете.'
+    : cells < 0.5 ? 'Отличная точность.' : cells < 1.2 ? 'Хорошая точность.' : cells < 2.5 ? 'Средняя точность, игра поможет увеличением.' : 'Точность низкая, лучше откалибровать ещё раз.';
   const html =
     `<b>${verdict}</b><br>Ошибка: медиана ${Math.round(med)} px (${cells.toFixed(2)} клетки), 80% — ${Math.round(p80)} px.` +
-    `<br>${modeText()}<br><small>Проверено точек: ${medians.length} из ${VALID_POINTS.length}` +
+    `<br>${settings.ui === 'tiles' ? tilesModeText() : modeText()}<br><small>Проверено точек: ${medians.length} из ${VALID_POINTS.length}` +
     (calibrator.selection && Number.isFinite(calibrator.selection.lopoMedian)
       ? ` · оценка карты: ${Math.round(calibrator.selection.lopoMedian)} px (полная модель дала бы ${Math.round(calibrator.selection.lopoFull)} px)`
       : '') +
@@ -635,40 +692,57 @@ function askBotMove(fen: string, timeMs?: number): Promise<{ from: string; to: s
       resolve(e.data.move);
     };
     w.addEventListener('message', on);
-    w.postMessage({ id, fen, level: timeMs ? 2 : settings.level, timeMs });
+    w.postMessage({ id, fen, level: timeMs ? 2 : botLevel(), timeMs });
+  });
+}
+
+function askAnalysis(fen: string, played: { from: string; to: string; promotion?: string }): Promise<Analysis | null> {
+  const w = getBot();
+  const id = Math.random();
+  return new Promise((resolve) => {
+    const on = (e: MessageEvent) => {
+      if (e.data.id !== id) return;
+      w.removeEventListener('message', on);
+      resolve(e.data.analysis ?? null);
+    };
+    w.addEventListener('message', on);
+    w.postMessage({ id, kind: 'analyse', fen, played });
   });
 }
 
 // ---------- экран: игра плитками ----------
+// время игры без перерыва и отметка, когда последний раз предлагали отдых, живут между перерисовками экрана
+const play = { activeMs: 0, lastOffer: -Infinity, grades: [] as Grade[] };
+
 function showTilesGame() {
   cursorVisible = true;
   app.replaceChildren();
-  const vw = innerWidth, vh = innerHeight;
-  const pad = 16;
-  const S = Math.floor(Math.min(vh - 2 * pad, vw * 0.44) / 8) * 8;
+  const G = tilesGeometry(innerWidth, innerHeight, profile.side);
+  const S = G.S;
   const root = el('div', 'game');
   const viewport = el('div', 'viewport');
-  Object.assign(viewport.style, { left: `${pad}px`, top: `${Math.round((vh - S) / 2)}px`, width: `${S}px`, height: `${S}px` });
+  Object.assign(viewport.style, { left: `${G.boardX}px`, top: `${G.boardY}px`, width: `${S}px`, height: `${S}px` });
   const { board, squares } = buildBoard(S);
   const svgNS = 'http://www.w3.org/2000/svg';
   const arrow = document.createElementNS(svgNS, 'svg');
   arrow.setAttribute('class', 'arrow');
   arrow.setAttribute('viewBox', '0 0 8 8');
-  viewport.append(board, arrow);
+  const thinking = el('div', 'thinking-badge', 'Думаете — плитки ждут');
+  viewport.append(board, arrow, thinking);
   const side = el('div', 'tiles-side');
-  Object.assign(side.style, { left: `${pad + S + 24}px`, top: `${pad}px`, width: `${vw - S - 24 - 2 * pad}px`, height: `${vh - 2 * pad}px` });
+  Object.assign(side.style, { left: `${G.sideX}px`, top: `${G.sideY}px`, width: `${G.sideW}px`, height: `${G.sideH}px` });
   const status = el('div', 'tiles-status');
   const grid = el('div', 'tiles-grid');
   const navRow = el('div', 'tiles-nav');
   side.append(status, grid, navRow);
-  const banner = el('div', 'banner', 'Не вижу глаз — посмотрите на экран');
+  const banner = el('div', 'banner', '');
   banner.hidden = true;
   root.append(viewport, side, banner);
   app.append(root);
 
   const ctl = new GameController({ needsZoom: () => false, save: (pgn) => storage.set(SAVE_KEY, pgn) }, storage.get(SAVE_KEY) ?? undefined);
   const flow = new TileFlow(ctl);
-  flow.speedLabel = settings.dwellMs ? `${settings.dwellMs} мс` : speed().label;
+  flow.perPage = profile.size;
   (window as any).__game = ctl;
   (window as any).__flow = flow;
   const gt = new GazeTargets();
@@ -680,49 +754,78 @@ function showTilesGame() {
   gt.sel.opts.rearm = true;
   gt.sel.opts.settleMs = 1000;
   gt.sel.opts.dwellMs = dwellMs();
+  // «думаю»: пока взгляд на доске, плитки ничего не выбирают
+  const vr = viewport.getBoundingClientRect();
+  gt.sel.setIdle([{ x: vr.left + 20, y: vr.top + 20, w: vr.width - 40, h: vr.height - 40 }]);
   let tileById = new Map<string, Tile>();
   let pending: { id: string; x: number; y: number; features: number[][] }[] = [];
   let botBusy = false;
   let lastFocus: string | null = null;
+  /** что сделали чёрные — словами и стрелкой, пока игрок не начал выбирать */
+  let botLine = '';
+  let botArrow: { from: string; to: string } | null = ctl.lastMove && ctl.game.turn() === 'w' ? ctl.lastMove : null;
+  let coachLine = '';
+  let wasOver = ctl.phase === 'over';
+
+  function labels() {
+    flow.labels = {
+      speed: settings.dwellMs ? `${settings.dwellMs} мс` : speed().label,
+      level: LEVEL_LABEL[botLevel()],
+      hints: HINTS_LABEL[profile.hints],
+      size: SIZE_LABEL[profile.size],
+      threats: profile.threats ? 'показывать' : 'не показывать',
+      blink: profile.blink ? 'выбирает' : 'выключено',
+      side: profile.side === 'right' ? 'справа' : 'слева',
+    };
+    flow.showStar = profile.hints !== 'off';
+  }
+  labels();
 
   const sqCenter = (sq: string) => [FILES.indexOf(sq[0]) + 0.5, 8 - Number(sq[1]) + 0.5];
-  function drawArrow(a?: { from: string; to: string }) {
+  function drawArrow(a: { from: string; to: string } | undefined, cls = '') {
     arrow.replaceChildren();
     if (!a) return;
     const [x1, y1] = sqCenter(a.from), [x2, y2] = sqCenter(a.to);
     const line = document.createElementNS(svgNS, 'line');
     Object.entries({ x1, y1, x2, y2 }).forEach(([k, v]) => line.setAttribute(k, String(v)));
-    line.setAttribute('class', 'arrow-line');
+    line.setAttribute('class', `arrow-line ${cls}`);
     const head = document.createElementNS(svgNS, 'circle');
     head.setAttribute('cx', String(x2));
     head.setAttribute('cy', String(y2));
     head.setAttribute('r', '0.22');
-    head.setAttribute('class', 'arrow-head');
+    head.setAttribute('class', `arrow-head ${cls}`);
     arrow.append(line, head);
   }
 
-  /** Подсветка на доске: что выбрано и на что сейчас смотрит игрок. */
+  const threats = () => (profile.threats && ctl.phase === 'piece' ? threatsTo(ctl.game, 'w') : []);
+
+  /** Подсветка на доске: что выбрано, на что смотрит игрок, что под боем. */
   function highlight(focus: Tile | null) {
     const g = ctl.game;
     const kingSq = g.inCheck() ? g.findPiece({ type: 'k', color: g.turn() })[0] : null;
     const show = new Set(focus?.squares ?? []);
     const chosen = new Set<string>([flow.from ?? '', ctl.selected ?? '', ctl.dest ?? ''].filter(Boolean));
+    const danger = new Set(threats().map((t) => t.square));
     for (const [name, sq] of squares) {
       setPiece(sq, g.get(name as any), S / 8);
       sq.classList.toggle('sel', chosen.has(name));
       sq.classList.toggle('peek', show.has(name));
       sq.classList.toggle('last', !!ctl.lastMove && (ctl.lastMove.from === name || ctl.lastMove.to === name));
       sq.classList.toggle('check', name === kingSq);
+      sq.classList.toggle('threat', danger.has(name));
     }
     const confirmArrow = ctl.phase === 'confirm' && ctl.selected && ctl.dest ? { from: ctl.selected, to: ctl.dest } : undefined;
-    drawArrow(focus?.arrow ?? confirmArrow);
+    const untouched = ctl.phase === 'piece' && flow.step === 'type' && !flow.from;
+    if (focus?.arrow) drawArrow(focus.arrow);
+    else if (confirmArrow) drawArrow(confirmArrow);
+    else drawArrow(untouched && botArrow ? botArrow : undefined, 'bot');
   }
 
   const GL: Record<string, string> = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
   function tileEl(t: Tile, cls: string) {
     const e = el('div', `tile ${cls} ${t.primary ? 'primary' : ''}`);
     e.id = `tile-${t.id.replace(':', '-')}`;
-    if (t.glyph) e.append(el('div', 'tile-glyph', GL[t.glyph] + '\uFE0E'));
+    if (t.glyph) e.append(el('div', 'tile-glyph', GL[t.glyph] + '︎'));
     e.append(el('div', 'tile-label', t.label));
     if (t.sub) e.append(el('div', 'tile-sub', t.sub));
     if (t.star) {
@@ -733,7 +836,64 @@ function showTilesGame() {
     return e;
   }
 
+  function stepTexts(): { step: string; help: string } {
+    const pieceName = (sq: string | null) => (sq ? `${NAME[ctl.game.get(sq as any)?.type ?? 'p']} ${sq}` : '');
+    const sec = (dwellMs() / 1000).toFixed(1).replace('.', ',');
+    let help = `Смотрите на плитку ${sec} с, пока не заполнится кольцо. На доску можно смотреть сколько угодно — там ничего не выбирается.`;
+    if (profile.blink) help += ' Или моргните медленно, на секунду, чтобы выбрать выделенную плитку.';
+    let step = '';
+    const ph = ctl.phase;
+    if (ph === 'piece') {
+      if (flow.step === 'type') step = 'Шаг 1. Какой фигурой ходить?';
+      else if (flow.step === 'piece') {
+        const fem = flow.type === 'p' || flow.type === 'r';
+        step = `Шаг 2. ${fem ? 'Какая' : 'Какой'} ${flow.type ? NAME[flow.type].toLowerCase() : ''}? ${fem ? 'Она' : 'Он'} подсветится на доске.`;
+      }
+      else step = `Шаг 3. Куда пойдёт ${pieceName(flow.from)}?`;
+      if (flow.suggest && flow.showStar && flow.step === 'type') help = 'Плитка со звёздочкой — совет. Можно выбрать любую другую. ' + help;
+    } else if (ph === 'promo') step = 'Во что превратить пешку?';
+    else if (ph === 'confirm') {
+      step = `Шаг 4. Сделать ход ${ctl.selected}–${ctl.dest}?`;
+      help = 'Посмотрите на зелёную «Подтвердить». «Назад» — выбрать другую клетку.';
+    } else if (ph === 'bot') {
+      step = 'Чёрные думают…';
+      help = 'Подождите несколько секунд.';
+    } else if (ph === 'paused') {
+      if (flow.menu === 'break') {
+        const r = flow.breakOffer?.reason;
+        step =
+          r === 'tired'
+            ? 'Похоже, глаза устали. Отдохнём?'
+            : r === 'errors'
+              ? 'Камера стала хуже видеть взгляд.'
+              : `Вы играете ${profile.breakMin} минут. Время отдохнуть.`;
+        help =
+          r === 'errors'
+            ? 'Можно сделать плитки крупнее или настроить заново. Это не ваша ошибка: так бывает, если сменился свет или посадка.'
+            : 'Закройте глаза на 20 секунд или посмотрите вдаль. Партия подождёт.';
+      } else if (flow.menu === 'confirm-new') {
+        step = 'Начать новую партию?';
+        help = 'Текущая партия закончится. «Нет» — вернуться в паузу.';
+      } else {
+        step = 'Пауза. Настройки';
+        help = 'Каждая плитка меняет настройку по кругу. «Продолжить» — вернуться к партии.';
+      }
+    } else if (ph === 'over') {
+      const h = summary(loadHistory());
+      step = ctl.message;
+      const g = play.grades;
+      const review = g.length
+        ? ` За партию: хороших ходов ${g.filter((x) => x === 'good').length}, неточностей ${g.filter((x) => x === 'inaccurate').length}, ошибок ${g.filter((x) => x === 'mistake').length}.`
+        : '';
+      help = `Всего партий: ${h.games}, побед: ${h.wins}${h.draws ? `, ничьих: ${h.draws}` : ''}.${review}`;
+      if (flow.offerLevelUp) help += ' Три победы подряд — можно попробовать бота сильнее.';
+    } else step = ctl.message;
+    return { step, help };
+  }
+
   function render(force = true) {
+    labels();
+    flow.perPage = profile.size;
     const { options, nav } = flow.tiles();
     grid.replaceChildren();
     navRow.replaceChildren();
@@ -752,52 +912,157 @@ function showTilesGame() {
       tileById.set(t.id, t);
     }
     grid.dataset.n = String(options.length);
+    grid.dataset.size = String(profile.size);
     navRow.hidden = nav.length === 0;
-    // одна понятная инструкция на каждом шаге
-    const pieceName = (sq: string | null) => (sq ? `${NAME[ctl.game.get(sq as any)?.type ?? 'p']} ${sq}` : '');
-    let stepText = '';
-    let help = `Смотрите на плитку справа ${(dwellMs() / 1000).toFixed(1).replace('.', ',')} с, пока не заполнится кольцо. Доска только показывает.`;
-    if (ctl.phase === 'piece') {
-      if (flow.step === 'type') stepText = 'Шаг 1. Какой фигурой ходить?';
-      else if (flow.step === 'piece') stepText = `Шаг 2. Какой ${flow.type ? NAME[flow.type].toLowerCase() : ''}? Он подсветится на доске.`;
-      else stepText = `Шаг 3. Куда пойдёт ${pieceName(flow.from)}?`;
-      if (flow.suggest && flow.step === 'type') help = 'Плитка со звёздочкой — совет, какой ход хороший. Можно выбрать любой другой.';
-    } else if (ctl.phase === 'promo') stepText = 'Во что превратить пешку?';
-    else if (ctl.phase === 'confirm') {
-      stepText = `Шаг 4. Сделать ход ${ctl.selected}–${ctl.dest}?`;
-      help = 'Посмотрите на зелёную «Подтвердить». «Назад» — выбрать другую клетку.';
-    } else if (ctl.phase === 'bot') {
-      stepText = 'Чёрные думают…';
-      help = 'Подождите несколько секунд.';
-    } else stepText = ctl.message;
-    const last = ctl.game.history({ verbose: true }).at(-1);
-    const lastText = last && last.color === 'b' && ctl.phase !== 'bot' ? `Чёрные: ${NAME[last.piece].toLowerCase()} на ${last.to}${last.captured ? ' со взятием' : ''}. ` : '';
-    status.replaceChildren(el('div', 'tiles-step', lastText + stepText));
-    status.append(el('small', '', help));
+    const { step, help } = stepTexts();
+    status.replaceChildren();
+    // что сделал соперник и что под боем — до первого выбора игрока
+    if (ctl.phase === 'piece' && flow.step === 'type') {
+      if (botLine) status.append(el('div', 'tiles-news', botLine));
+      if (coachLine) status.append(el('div', 'tiles-coach', coachLine));
+      const tt = threatText(threats());
+      if (tt) status.append(el('div', 'tiles-threat', tt));
+    }
+    status.append(el('div', 'tiles-step', step), el('small', '', help));
     gt.set(map, force);
     lastFocus = null;
     highlight(null);
     if (ctl.phase === 'bot' && !botBusy) askBot();
+    checkOver();
+  }
+
+  /** Партия закончилась: запись в историю и предложение бота сильнее. */
+  function checkOver() {
+    const over = ctl.phase === 'over';
+    if (over && !wasOver) {
+      const g = ctl.game;
+      const result = g.isCheckmate() ? (g.turn() === 'b' ? 'win' : 'loss') : 'draw';
+      const gr = play.grades;
+      addGame({
+        date: new Date().toISOString(),
+        result,
+        moves: Math.ceil(g.history().length / 2),
+        level: botLevel(),
+        good: gr.filter((x) => x === 'good').length,
+        inaccurate: gr.filter((x) => x === 'inaccurate').length,
+        mistakes: gr.filter((x) => x === 'mistake').length,
+      });
+      flow.offerLevelUp = botLevel() < 3 && winStreak(loadHistory(), botLevel()) >= 3;
+      wasOver = true;
+      render();
+      return;
+    }
+    if (!over) wasOver = false;
+  }
+
+  function newGameReset() {
+    botLine = coachLine = '';
+    botArrow = null;
+    play.grades = [];
+    flow.offerLevelUp = false;
+    wasOver = false;
   }
 
   function onActivate(id: string, fire: DwellFire | null) {
     if (fire && fire.features.length) pending.push({ id, x: fire.center.x, y: fire.center.y, features: fire.features });
     if (id === 'back') pending = pending.slice(0, -2); // «Назад» и ошибочный выбор перед ним не учим
-    if (id === 'new') pending = [];
-    if (id === 'speed') {
-      const sp = nextSpeed();
-      gt.sel.opts.dwellMs = dwellMs();
-      flow.speedLabel = sp.label;
-      render();
-      return;
-    }
-    const { moved } = flow.activate(id);
-    if (id === 'confirm') {
+    // партия, прерванная посреди игры, тоже попадает в историю
+    if (id === 'new-yes' && ctl.game.history().length) addGame({ date: new Date().toISOString(), result: 'stopped', moves: Math.ceil(ctl.game.history().length / 2), level: botLevel() });
+    if (id === 'undo' && ctl.phase === 'over') removeLastGame();
+    const before = ctl.phase === 'confirm' ? { fen: ctl.game.fen(), from: ctl.selected!, to: ctl.dest!, promotion: ctl.promotion ?? undefined } : null;
+    const { action } = flow.activate(id);
+    if (id === 'confirm' && before) {
       for (const p of pending) calibrator.addConfirmed(p.x, p.y, p.features);
       pending = [];
+      botLine = '';
+      botArrow = null;
+      coachLine = '';
+      if (profile.hints === 'coach') coachMove(before);
     }
-    void moved;
+    switch (action) {
+      case 'speed':
+        nextSpeed();
+        gt.sel.opts.dwellMs = dwellMs();
+        break;
+      case 'slower': {
+        const i = SPEEDS.indexOf(speed());
+        if (i > 0) profile.speed = SPEEDS[i - 1].id;
+        saveProf();
+        gt.sel.opts.dwellMs = dwellMs();
+        if (flow.breakOffer) flow.breakOffer.slower = profile.speed !== 'slow';
+        break;
+      }
+      case 'bigger': {
+        const b = biggerSize(profile.size);
+        if (b) profile.size = b;
+        profile.sizeManual = true;
+        saveProf();
+        if (flow.breakOffer) flow.breakOffer.bigger = biggerSize(profile.size) !== null;
+        break;
+      }
+      case 'level':
+        profile.level = ((botLevel() % 3) + 1) as 1 | 2 | 3;
+        settings.level = profile.level;
+        saveProf();
+        break;
+      case 'level-up':
+        profile.level = Math.min(3, botLevel() + 1) as 1 | 2 | 3;
+        settings.level = profile.level;
+        saveProf();
+        newGameReset();
+        break;
+      case 'hints':
+        profile.hints = profile.hints === 'off' ? 'star' : profile.hints === 'star' ? 'coach' : 'off';
+        saveProf();
+        break;
+      case 'size':
+        profile.size = profile.size === 6 ? 4 : profile.size === 4 ? 1 : 6;
+        profile.sizeManual = true;
+        saveProf();
+        break;
+      case 'threats':
+        profile.threats = !profile.threats;
+        saveProf();
+        break;
+      case 'blink':
+        profile.blink = !profile.blink;
+        saveProf();
+        break;
+      case 'side':
+        profile.side = profile.side === 'right' ? 'left' : 'right';
+        saveProf();
+        handler = null;
+        return showTilesGame();
+      case 'recal':
+        handler = null;
+        return runCalibration();
+      case 'new':
+        newGameReset();
+        break;
+      case 'undo':
+        botLine = coachLine = '';
+        botArrow = null;
+        flow.offerLevelUp = false;
+        wasOver = false;
+        break;
+      case 'resume':
+        play.lastOffer = performance.now();
+        if (flow.breakOffer === null) play.activeMs = 0;
+        break;
+    }
     render();
+    if (action === 'new' || action === 'undo' || action === 'level-up' || action === 'resume') askSuggestion();
+  }
+
+  /** Режим «обучение»: короткая оценка хода игрока, показывается вместе с ответом чёрных. */
+  async function coachMove(b: { fen: string; from: string; to: string; promotion?: string }) {
+    const san = new Chess(b.fen).move({ from: b.from, to: b.to, promotion: b.promotion }).san;
+    const a = await askAnalysis(b.fen, b);
+    if (!a) return;
+    const g = grade(a.lossCp);
+    play.grades.push(g);
+    coachLine = `Ваш ход ${sanRu(san)} — ${coachText(g, a.bestSan, san, a.bestCaptured)}`;
+    if (ctl.phase === 'piece' && flow.step === 'type') render(false);
   }
 
   async function askBot() {
@@ -807,47 +1072,116 @@ function showTilesGame() {
     const wait = 700 - (performance.now() - t0);
     if (wait > 0) await sleep(wait);
     botBusy = false;
-    if (move && ctl.phase === 'bot') ctl.applyBotMove(move);
+    if (move && ctl.phase === 'bot') {
+      ctl.applyBotMove(move);
+      const last = ctl.game.history({ verbose: true }).at(-1)!;
+      botLine = describeMove(ctl.game, last);
+      botArrow = { from: last.from, to: last.to };
+    }
     flow.restart();
+    if (ctl.phase === 'piece') maybeBreak();
     render();
     askSuggestion();
   }
 
   /** Совет для белых: бот быстро ищет хороший ход, плитки к нему отмечаются звёздочкой. */
   async function askSuggestion() {
-    if (ctl.phase !== 'piece') return;
+    if (ctl.phase !== 'piece' || profile.hints === 'off') return;
     const fen = ctl.game.fen();
     flow.suggest = null;
     const m = await askBotMove(fen, 1200);
     if (m && ctl.game.fen() === fen) {
       flow.suggest = { from: m.from, to: m.to };
-      render(false); // те же плитки — не сбиваем уже набранное удержание
+      if (ctl.phase === 'piece') render(false); // те же плитки — не сбиваем уже набранное удержание
     }
+  }
+
+  // ---------- забота об игроке: перерывы и усталость ----------
+  const aborts: number[] = [];
+  function maybeBreak() {
+    const now = performance.now();
+    if (settings.mouse && !params.has('breaks')) return;
+    if (now - play.lastOffer < 5 * 60000) return;
+    const recentAborts = aborts.filter((t) => now - t < 3 * 60000).length;
+    const box = tileBox(G, profile.size);
+    const errBad = calibrator.errorP80() > 0.5 * Math.min(box.w, box.h) && biggerSize(profile.size) !== null;
+    let reason: 'time' | 'tired' | 'errors' | null = null;
+    if (play.activeMs >= profile.breakMin * 60000) reason = 'time';
+    else if (recentAborts >= 6) reason = 'tired';
+    else if (errBad) reason = 'errors';
+    if (!reason) return;
+    play.lastOffer = now;
+    if (reason === 'time') play.activeMs = 0;
+    aborts.length = 0;
+    flow.openBreak({ reason, slower: profile.speed !== 'slow', bigger: biggerSize(profile.size) !== null });
   }
 
   render();
   askSuggestion();
   let lastState = '';
+  let lastT: number | null = null;
+  let focusSince = 0;
+  let peak = 0;
+  let blinkStart: number | null = null;
+  let blinkFocus: string | null = null;
   handler = (s) => {
+    if (lastT !== null && ctl.phase !== 'paused' && ctl.phase !== 'over') play.activeMs += Math.min(500, s.t - lastT);
+    lastT = s.t;
+    const focusBefore = gt.sel.focused;
+    const heldBefore = s.t - focusSince;
     const fire = gt.step(s);
     const st = gt.sel.state;
     if (st !== lastState) {
       lastState = st;
       side.classList.toggle('resting', st === 'resting');
       side.classList.toggle('lost', st === 'lost' || st === 'settling');
+      side.classList.toggle('thinking', st === 'thinking');
+      viewport.classList.toggle('thinking', st === 'thinking');
+      const resting = ctl.phase === 'paused' && flow.menu === 'break';
       banner.hidden = st !== 'lost' && st !== 'settling';
       banner.textContent =
-        st === 'lost' ? 'Глаз не видно — ничего не выбирается. Посмотрите на экран, чтобы продолжить.' : 'Глаза снова видно. Продолжаем через секунду…';
-      banner.classList.toggle('calm', st === 'settling');
+        st === 'lost'
+          ? resting
+            ? 'Отдыхайте — партия ждёт. Откройте глаза, когда будете готовы.'
+            : 'Глаз не видно — ничего не выбирается. Посмотрите на экран, чтобы продолжить.'
+          : 'Глаза снова видно. Продолжаем через секунду…';
+      banner.classList.toggle('calm', st === 'settling' || resting);
     }
     const f = gt.sel.focused;
     if (f !== lastFocus) {
+      // удержание набралось больше чем наполовину и сорвалось — признак усталости
+      if (lastFocus && peak > 0.5) aborts.push(s.t);
       lastFocus = f;
+      focusSince = s.t;
+      peak = 0;
       highlight(f ? tileById.get(f) ?? null : null);
     }
-    if (fire) onActivate(fire.id, fire);
+    if (f) peak = Math.max(peak, gt.sel.progress(f));
+    // выбор медленным морганием: плитка должна быть выделена хотя бы полсекунды до моргания
+    if (profile.blink && !fire) {
+      if (s.status === 'blink') {
+        if (blinkStart === null) {
+          blinkStart = s.t;
+          blinkFocus = focusBefore && heldBefore >= 500 ? focusBefore : null;
+        }
+      } else if (blinkStart !== null) {
+        const dur = s.t - blinkStart;
+        const id = blinkFocus;
+        blinkStart = null;
+        blinkFocus = null;
+        if (s.status === 'ok' && dur >= 450 && dur <= 1600 && id && tileById.has(id)) {
+          peak = 0;
+          onActivate(id, null);
+          return;
+        }
+      }
+    }
+    if (fire) {
+      peak = 0;
+      onActivate(fire.id, fire);
+    }
   };
-  addEventListener('resize', () => showTilesGame(), { once: true });
+  addEventListener('resize', () => handler && showTilesGame(), { once: true });
 }
 
 function showGame() {
@@ -976,7 +1310,7 @@ function showGame() {
     status.innerHTML = '';
     status.append(ctl.message);
     if (hint) status.append(el('small', '', hint));
-    status.append(el('small', '', `Точность ≈ ${errorInCells(calibrator.errorP80()).toFixed(1)} клетки · уровень бота ${settings.level}`));
+    status.append(el('small', '', `Точность ≈ ${errorInCells(calibrator.errorP80()).toFixed(1)} клетки · уровень бота ${botLevel()}`));
 
     // цели для взгляда
     const map = new Map<string, HTMLElement>();
@@ -1036,7 +1370,7 @@ function showGame() {
         resolve(e.data.move);
       };
       w.addEventListener('message', on);
-      w.postMessage({ id, fen: ctl.game.fen(), level: settings.level });
+      w.postMessage({ id, fen: ctl.game.fen(), level: botLevel() });
     });
     const wait = 700 - (performance.now() - t0);
     if (wait > 0) await sleep(wait);

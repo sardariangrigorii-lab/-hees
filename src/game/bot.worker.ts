@@ -1,8 +1,16 @@
 // Бот считает ход в отдельном потоке, чтобы не останавливать отслеживание взгляда.
-import { chooseMove } from './bot';
+import { analyse, chooseMove } from './bot';
 
-self.onmessage = (e: MessageEvent<{ id: number; fen: string; level: 1 | 2 | 3; timeMs?: number }>) => {
-  const { id, fen, level, timeMs } = e.data;
-  const move = chooseMove(fen, level, Math.random, timeMs);
-  (self as unknown as Worker).postMessage({ id, move });
+type Req =
+  | { id: number; kind?: 'move'; fen: string; level: 1 | 2 | 3; timeMs?: number }
+  | { id: number; kind: 'analyse'; fen: string; played: { from: string; to: string; promotion?: string } };
+
+self.onmessage = (e: MessageEvent<Req>) => {
+  const r = e.data;
+  if (r.kind === 'analyse') {
+    (self as unknown as Worker).postMessage({ id: r.id, analysis: analyse(r.fen, r.played) });
+    return;
+  }
+  const move = chooseMove(r.fen, r.level, Math.random, r.timeMs);
+  (self as unknown as Worker).postMessage({ id: r.id, move });
 };

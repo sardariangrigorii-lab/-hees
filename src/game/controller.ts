@@ -204,6 +204,27 @@ export class GameController {
     return { moved: false };
   }
 
+  /** Можно ли вернуть свой последний ход (вместе с ответом бота). */
+  canUndo(): boolean {
+    return this.game.history().length > 0 && (this.phase === 'paused' || this.phase === 'over' || this.phase === 'piece');
+  }
+
+  /** Вернуть свой последний ход: снимается ответ чёрных и ход белых. Партия продолжается с хода белых. */
+  undo(): boolean {
+    if (!this.game.history().length) return false;
+    if (this.game.turn() === 'w') this.game.undo(); // ответ чёрных
+    if (this.game.turn() === 'b') this.game.undo(); // свой ход
+    const last = this.game.history({ verbose: true }).at(-1);
+    this.lastMove = last ? { from: last.from, to: last.to } : null;
+    this.selected = this.dest = null;
+    this.promotion = null;
+    this.zoom = null;
+    this.opts.save?.(this.game.pgn());
+    this.afterPosition();
+    this.message = 'Ход возвращён. Ваш ход.';
+    return true;
+  }
+
   /** Применить ход бота. */
   applyBotMove(m: { from: string; to: string; promotion?: string }) {
     const r = this.game.move({ from: m.from, to: m.to, promotion: m.promotion });

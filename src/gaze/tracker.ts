@@ -27,7 +27,12 @@ export class Tracker {
     this.listeners.push(cb);
   }
 
+  get ready(): boolean {
+    return this.landmarker !== null;
+  }
+
   async init(base: string) {
+    if (this.landmarker) return;
     const fileset = await FilesetResolver.forVisionTasks(`${base}mediapipe/wasm`);
     const make = (delegate: 'GPU' | 'CPU') =>
       FaceLandmarker.createFromOptions(fileset, {

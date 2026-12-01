@@ -186,3 +186,40 @@ describe('проверка аудита', () => {
     expect(ctl.game.get('f3')?.type).toBe('n');
   });
 });
+
+describe('остальные замечания аудита', () => {
+  it('связанный конь не угрожает ферзю; после снятия связки — угрожает', () => {
+    const pinned = new Chess('4k3/4n3/8/5Q2/8/8/8/K3R3 w - - 0 1');
+    expect(threatsTo(pinned, 'w').map((t) => t.square)).toEqual([]);
+    const free = new Chess('4k3/4n3/8/5Q2/8/8/8/K7 w - - 0 1');
+    expect(threatsTo(free, 'w').map((t) => t.square)).toEqual(['f5']);
+  });
+
+  it('книжная ориентация: доска сверху, плитки под ней на всю ширину', () => {
+    const g = tilesGeometry(390, 844);
+    expect(g.boardY).toBe(16);
+    expect(g.sideY).toBeGreaterThan(g.boardY + g.S);
+    expect(g.sideW).toBe(390 - 32);
+    expect(g.S).toBeLessThanOrEqual(390 - 32);
+  });
+
+  it('разбор матующего хода даёт оценку', () => {
+    const a = analyse('7k/8/5KQ1/8/8/8/8/8 w - - 0 1', { from: 'g6', to: 'g7' }, 2000)!;
+    expect(a).not.toBeNull();
+    expect(grade(a.lossCp)).toBe('good');
+  });
+
+  it('бот не ответил — пауза доступна', () => {
+    const { ctl, flow } = make();
+    flow.activate('type:n');
+    flow.activate('piece:g1');
+    flow.activate('move:f3');
+    flow.activate('confirm');
+    flow.botFailed = true;
+    expect(nav(flow)).toContain('pause');
+    flow.activate('pause');
+    flow.activate('resume');
+    expect(ctl.phase).toBe('bot');
+    expect(ids(flow)).toEqual(['retry-bot']);
+  });
+});

@@ -12,6 +12,7 @@ export class SyntheticTracker {
   onFrame(cb: (f: TrackerFrame) => void) {
     this.cbs.push(cb);
   }
+  ready = true;
   async init(_base: string) {}
   async startCamera() {
     this.active = true;

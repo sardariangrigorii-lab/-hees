@@ -19,6 +19,12 @@ export const GAP = 16;
 
 export function tilesGeometry(vw: number, vh: number, side: 'left' | 'right' = 'right'): TilesGeometry {
   const pad = 16;
+  if (vh > vw) {
+    // книжная ориентация (телефон, планшет): доска сверху, плитки на всю ширину под ней
+    const S = Math.floor(Math.min(vw - 2 * pad, (vh - 2 * pad) * 0.42) / 8) * 8;
+    const sideY = pad + S + 16;
+    return { pad, S, boardX: Math.round((vw - S) / 2), boardY: pad, sideX: pad, sideY, sideW: vw - 2 * pad, sideH: vh - sideY - pad };
+  }
   const S = Math.floor(Math.min(vh - 2 * pad, vw * 0.44) / 8) * 8;
   const sideW = vw - S - 24 - 2 * pad;
   const boardX = side === 'right' ? pad : vw - pad - S;

@@ -18,11 +18,13 @@ export interface Threat {
  */
 export function threatsTo(game: Chess, color: Color): Threat[] {
   const enemy: Color = color === 'w' ? 'b' : 'w';
+  // взятия, которые соперник действительно может сделать по правилам (связанная фигура не бьёт)
+  const legalFrom = enemyCaptures(game, enemy);
   const out: Threat[] = [];
   for (const row of game.board()) {
     for (const p of row) {
       if (!p || p.color !== color || p.type === 'k') continue;
-      const attackers = game.attackers(p.square, enemy);
+      const attackers = legalFrom.get(p.square) ?? [];
       if (!attackers.length) continue;
       const defenders = game.attackers(p.square, color);
       const cheapest = Math.min(...attackers.map((s) => VALUE[game.get(s)!.type]));
@@ -30,6 +32,30 @@ export function threatsTo(game: Chess, color: Color): Threat[] {
     }
   }
   return out.sort((a, b) => VALUE[b.type] - VALUE[a.type]);
+}
+
+/** Для каждой клетки — откуда соперник может её законно взять, если бы сейчас был его ход. */
+function enemyCaptures(game: Chess, enemy: Color): Map<string, Square[]> {
+  const out = new Map<string, Square[]>();
+  let g: Chess;
+  if (game.turn() === enemy) g = game;
+  else {
+    const f = game.fen().split(' ');
+    f[1] = enemy;
+    f[3] = '-';
+    try {
+      g = new Chess(f.join(' '));
+    } catch {
+      return out;
+    }
+  }
+  for (const m of g.moves({ verbose: true })) {
+    if (!m.captured || m.isEnPassant()) continue;
+    const list = out.get(m.to) ?? [];
+    if (!list.includes(m.from)) list.push(m.from);
+    out.set(m.to, list);
+  }
+  return out;
 }
 
 /** «Чёрные: конь g8 → f6, угрожает пешке e4.» — ход только что сделан в game. */

@@ -211,6 +211,77 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   await page.close();
 }
 
+// 2е. Клавиатура, телефон в книжной ориентации, смена стороны плиток в паузе
+{
+  const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.addInitScript(() => localStorage.clear());
+  await page.goto(base + '?mouse=1&dwell=600');
+  await page.waitForSelector('#tile-type-n');
+  await page.mouse.move(300, 400); // взгляд на доске — плитки ждут
+  // Tab доходит до плитки, Enter её выбирает, фокус остаётся на плитках после перерисовки
+  let tabs = 0;
+  while (tabs < 10 && !(await page.evaluate(() => document.activeElement?.id === 'tile-type-n'))) {
+    await page.keyboard.press('Tab');
+    tabs++;
+  }
+  check(await page.evaluate(() => document.activeElement?.id === 'tile-type-n'), `Tab доходит до плитки «Кони» (${tabs} нажатий)`);
+  await page.keyboard.press('Enter');
+  check(await page.isVisible('#tile-piece-b1'), 'Enter выбирает плитку');
+  check(await page.evaluate(() => document.activeElement?.classList.contains('tile')), 'фокус остаётся на плитках');
+  // пауза на шаге выбора коня, смена стороны плиток — пауза и шаг сохраняются
+  await page.click('#tile-piece-g1');
+  await page.mouse.move(300, 400);
+  await page.click('#tile-pause');
+  await page.mouse.move(300, 400);
+  await page.click('#tile-more');
+  await page.click('#tile-side');
+  await page.mouse.move(1000, 400);
+  await page.waitForTimeout(300);
+  check((await phase(page)) === 'paused', 'смена стороны плиток не снимает паузу');
+  await page.click('#tile-resume');
+  check(await page.isVisible('#tile-move-f3'), 'после «Продолжить» — тот же шаг: ходы коня g1');
+  // книжная ориентация телефона
+  await page.mouse.move(195, 150);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(600);
+  const box = await page.locator('.tiles-side').boundingBox();
+  const vp = await page.locator('.viewport').boundingBox();
+  check(box.y > vp.y + vp.height && box.width > 300, `телефон: плитки под доской на всю ширину (${Math.round(box.width)} px)`);
+  const clipped = await page.evaluate(() =>
+    [...document.querySelectorAll('.tile-label')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent),
+  );
+  check(clipped.length === 0, `подписи не обрезаны (${clipped.join(', ')})`);
+  await page.screenshot({ path: out + 'phone.png' });
+  check(errors.length === 0, `нет ошибок на странице ${errors.join('; ')}`);
+  await page.close();
+}
+
+// 2ж. Камера запрещена: понятное сообщение и рабочая кнопка «Повторить»
+{
+  const b2 = await chromium.launch();
+  const ctx = await b2.newContext({ permissions: [] });
+  const page = await ctx.newPage();
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('denied', 'NotAllowedError'));
+  });
+  await page.goto(base);
+  await page.waitForFunction(() => /Камера запрещена/.test(document.body.innerText), null, { timeout: 30000 }).catch(() => {});
+  const txt = await page.locator('.screen p.big').innerText();
+  check(/Камера запрещена/.test(txt), `сообщение о запрете камеры: «${txt.slice(0, 40)}…»`);
+  const btn = page.locator('button', { hasText: 'Повторить' });
+  check((await btn.count()) === 1 && (await btn.isEnabled()), 'кнопка «Повторить» активна');
+  await page.evaluate(() => {
+    window.__asked = 0;
+    navigator.mediaDevices.getUserMedia = () => (window.__asked++, Promise.reject(new DOMException('denied', 'NotAllowedError')));
+  });
+  await btn.click();
+  await page.waitForTimeout(1500);
+  check((await page.evaluate(() => window.__asked)) === 1, '«Повторить» снова запрашивает камеру');
+  await b2.close();
+}
+
 // 3. Настоящий конвейер камеры: модель загружается, кадры обрабатываются (на поддельной камере лица нет)
 {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });

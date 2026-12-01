@@ -249,7 +249,10 @@ export class TileFlow {
     }
     if (ph === 'bot') {
       return this.botFailed
-        ? { options: [{ id: 'retry-bot', label: 'Повторить', sub: 'ответ чёрных', squares: [], primary: true }], nav: [] }
+        ? {
+            options: [{ id: 'retry-bot', label: 'Повторить', sub: 'ответ чёрных', squares: [], primary: true }],
+            nav: [{ id: 'pause', label: 'Пауза', sub: 'настройки', squares: [] }],
+          }
         : { options: [], nav: [] };
     }
 

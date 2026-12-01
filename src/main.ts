@@ -247,6 +247,8 @@ async function showSetup() {
   fs.onclick = () => document.documentElement.requestFullscreen?.().catch(() => {});
 
   showMode();
+  // до готовности камеры калибровку начать нельзя; при ошибке кнопка становится «Повторить»
+  go.disabled = true;
   try {
     if (!tracker) throw new Error('нет трекера');
     if (!tracker.active) {
@@ -256,10 +258,22 @@ async function showSetup() {
       await tracker.startCamera();
     }
   } catch (e) {
-    p.textContent = 'Не удалось включить камеру. Проверьте разрешение для этого сайта в настройках браузера и обновите страницу.';
+    const name = (e as { name?: string })?.name;
+    p.textContent =
+      name === 'NotAllowedError' || name === 'SecurityError'
+        ? 'Камера запрещена для этого сайта. Разрешите её: значок камеры или замка слева в адресной строке → Камера → Разрешить. Потом нажмите «Повторить».'
+        : name === 'NotFoundError' || name === 'OverconstrainedError'
+          ? 'Камера не найдена. Проверьте, что она подключена и не занята другой программой, и нажмите «Повторить».'
+          : name === 'NotReadableError'
+            ? 'Камеру занимает другая программа (например, видеозвонок). Закройте её и нажмите «Повторить».'
+            : 'Не удалось включить камеру. Нажмите «Повторить». Если не поможет — обновите страницу.';
     console.error(e);
+    go.textContent = 'Повторить';
+    go.disabled = false;
+    go.onclick = () => showSetup();
     return;
   }
+  go.disabled = false;
   showCamera(prev);
   const diag = el('p', '');
   s.insertBefore(diag, hint);
@@ -570,9 +584,9 @@ function halvesScreen(summaryHtml: string, left: [string, string], right: [strin
   cursorVisible = true;
   app.replaceChildren();
   const wrap = el('div', 'halves');
-  const a = el('div', 'half primary');
+  const a = el('button', 'half primary');
   a.append(el('div', '', left[0]), el('small', '', left[1]));
-  const b = el('div', 'half');
+  const b = el('button', 'half');
   b.append(el('div', '', right[0]), el('small', '', right[1]));
   wrap.append(a, b);
   const sum = el('div', 'summary');
@@ -620,24 +634,29 @@ function modeText() {
 
 function tilesModeText() {
   const how = inputMode() === 'head' ? 'голова + глаза' : 'только глаза';
-  return `Управление: ${how}. Плитки: ${SIZE_LABEL[profile.size]}. Всё можно поменять на паузе.`;
+  const own = profile.sizeManual ? ' (выбрано вами)' : '';
+  return `Управление: ${how}. Плитки: ${SIZE_LABEL[profile.size]}${own}. Всё можно поменять на паузе.`;
 }
 
 function showResults(medians: number[]) {
   const med = calibrator.errorMedian();
   const p80 = calibrator.errorP80();
   // автонастройка: самые мелкие плитки, в которые взгляд ещё уверенно попадает
+  // вердикт — только по измеренной ошибке, а размер плиток (его мог выбрать игрок сам) показывается отдельно
+  const fit = chooseTileSize(p80, tilesGeometry(innerWidth, innerHeight, profile.side));
   if (settings.ui === 'tiles' && !profile.sizeManual) {
-    profile.size = chooseTileSize(p80, tilesGeometry(innerWidth, innerHeight, profile.side));
+    profile.size = fit;
     saveProf();
   }
   const cells = errorInCells(med);
-  const verdict = settings.ui === 'tiles'
-    ? profile.size === 6
+  const verdict = !medians.length
+    ? 'Точность не измерена.'
+    : settings.ui === 'tiles'
+    ? fit === 6
       ? 'Хорошая точность.'
-      : profile.size === 4
-        ? 'Средняя точность — плитки будут крупнее.'
-        : 'Камера видит взгляд неточно — плитки будут по одной. Можно откалибровать ещё раз при лучшем свете.'
+      : fit === 4
+        ? 'Средняя точность — подойдут крупные плитки.'
+        : 'Камера видит взгляд неточно — подойдут плитки по одной. Можно откалибровать ещё раз при лучшем свете.'
     : cells < 0.5 ? 'Отличная точность.' : cells < 1.2 ? 'Хорошая точность.' : cells < 2.5 ? 'Средняя точность, игра поможет увеличением.' : 'Точность низкая, лучше откалибровать ещё раз.';
   const html =
     `<b>${verdict}</b><br>Ошибка: медиана ${Math.round(med)} px (${cells.toFixed(2)} клетки), 80% — ${Math.round(p80)} px.` +
@@ -768,7 +787,17 @@ interface TilesSession {
 }
 let tilesSession: TilesSession | null = null;
 // время игры без перерыва и отметка, когда последний раз предлагали отдых, живут между перерисовками экрана
-const play = { activeMs: 0, lastOffer: -Infinity, grades: [] as Grade[] };
+const play = {
+  activeMs: 0,
+  lastOffer: -Infinity,
+  /** оценки ходов партии: номер полухода и оценка */
+  grades: [] as { ply: number; g: Grade }[],
+  /** номер партии: ответ разбора от прошлой партии не попадает в новую */
+  gameNo: 0,
+  /** разбор, который ещё считается: итог партии записывается после него */
+  coachPending: null as Promise<void> | null,
+};
+const countGrades = (k: Grade) => play.grades.filter((x) => x.g === k).length;
 
 function showTilesGame() {
   cursorVisible = true;
@@ -892,7 +921,9 @@ function showTilesGame() {
 
   const GL: Record<string, string> = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
   function tileEl(t: Tile, cls: string) {
-    const e = el('div', `tile ${cls} ${t.primary ? 'primary' : ''}`);
+    // настоящая кнопка: помощник или игрок с переключателем выбирает её клавишами Tab и Enter/пробел
+    const e = el('button', `tile ${cls} ${t.primary ? 'primary' : ''}`);
+    e.type = 'button';
     e.id = `tile-${t.id.replace(':', '-')}`;
     if (t.glyph) e.append(el('div', 'tile-glyph', GL[t.glyph] + '︎'));
     e.append(el('div', 'tile-label', t.label));
@@ -950,9 +981,8 @@ function showTilesGame() {
     } else if (ph === 'over') {
       const h = summary(loadHistory());
       step = ctl.message;
-      const g = play.grades;
-      const review = g.length
-        ? ` За партию: хороших ходов ${g.filter((x) => x === 'good').length}, неточностей ${g.filter((x) => x === 'inaccurate').length}, ошибок ${g.filter((x) => x === 'mistake').length}.`
+      const review = play.grades.length
+        ? ` За партию: хороших ходов ${countGrades('good')}, неточностей ${countGrades('inaccurate')}, ошибок ${countGrades('mistake')}.`
         : '';
       help = `Всего партий: ${h.games}, побед: ${h.wins}${h.draws ? `, ничьих: ${h.draws}` : ''}.${review}`;
       if (flow.offerLevelUp) help += ' Три победы подряд — можно попробовать бота сильнее.';
@@ -963,6 +993,8 @@ function showTilesGame() {
   function render(force = true) {
     labels();
     flow.perPage = profile.size;
+    // если игрок выбирает с клавиатуры, фокус после перерисовки остаётся на плитках
+    const kbd = document.activeElement instanceof HTMLElement && document.activeElement.classList.contains('tile') ? document.activeElement.id : null;
     const { options, nav } = flow.tiles();
     grid.replaceChildren();
     navRow.replaceChildren();
@@ -982,6 +1014,7 @@ function showTilesGame() {
     }
     grid.dataset.n = String(options.length);
     grid.dataset.size = String(profile.size);
+    if (kbd) (document.getElementById(kbd) ?? side.querySelector<HTMLElement>('.tile'))?.focus();
     navRow.hidden = nav.length === 0;
     const { step, help } = stepTexts();
     status.replaceChildren();
@@ -1004,21 +1037,25 @@ function showTilesGame() {
   function checkOver() {
     const over = ctl.phase === 'over';
     if (over && !T.wasOver) {
+      T.wasOver = true;
       const g = ctl.game;
       const result = g.isCheckmate() ? (g.turn() === 'b' ? 'win' : 'loss') : 'draw';
-      const gr = play.grades;
-      addGame({
-        date: new Date().toISOString(),
-        result,
-        moves: Math.ceil(g.history().length / 2),
-        level: botLevel(),
-        good: gr.filter((x) => x === 'good').length,
-        inaccurate: gr.filter((x) => x === 'inaccurate').length,
-        mistakes: gr.filter((x) => x === 'mistake').length,
-      });
-      flow.offerLevelUp = botLevel() < 3 && winStreak(loadHistory(), botLevel()) >= 3;
-      T.wasOver = true;
-      render();
+      const record = () => {
+        addGame({
+          date: new Date().toISOString(),
+          result,
+          moves: Math.ceil(g.history().length / 2),
+          level: botLevel(),
+          good: countGrades('good'),
+          inaccurate: countGrades('inaccurate'),
+          mistakes: countGrades('mistake'),
+        });
+        flow.offerLevelUp = botLevel() < 3 && winStreak(loadHistory(), botLevel()) >= 3;
+        T.render();
+      };
+      // последний ход ещё разбирается (например, матующий) — записываем итог, когда разбор готов
+      if (play.coachPending) play.coachPending.then(record);
+      else record();
       return;
     }
     if (!over) T.wasOver = false;
@@ -1028,6 +1065,7 @@ function showTilesGame() {
     T.botLine = T.coachLine = '';
     T.botArrow = null;
     play.grades = [];
+    play.gameNo++;
     flow.offerLevelUp = false;
     T.wasOver = false;
   }
@@ -1112,6 +1150,7 @@ function showTilesGame() {
         newGameReset();
         break;
       case 'undo':
+        play.grades = play.grades.filter((x) => x.ply <= ctl.game.history().length);
         T.botLine = T.coachLine = '';
         T.botArrow = null;
         flow.offerLevelUp = false;
@@ -1127,14 +1166,24 @@ function showTilesGame() {
   }
 
   /** Режим «обучение»: короткая оценка хода игрока, показывается вместе с ответом чёрных. */
-  async function coachMove(b: { fen: string; from: string; to: string; promotion?: string }) {
+  function coachMove(b: { fen: string; from: string; to: string; promotion?: string }) {
     const san = new Chess(b.fen).move({ from: b.from, to: b.to, promotion: b.promotion }).san;
-    const a = await askAnalysis(b.fen, b);
-    if (!a) return;
-    const g = grade(a.lossCp);
-    play.grades.push(g);
-    T.coachLine = `Ваш ход ${sanRu(san)} — ${coachText(g, a.bestSan, san, a.bestCaptured)}`;
-    if (ctl.phase === 'piece' && flow.step === 'type') T.render(false);
+    const ply = ctl.game.history().length; // полуход игрока (уже сделан)
+    const gameNo = play.gameNo;
+    const job = (async () => {
+      const a = await askAnalysis(b.fen, b);
+      // партия сменилась или ход вернули — оценка уже не про этот ход
+      if (!a || gameNo !== play.gameNo || ctl.game.history().length < ply) return;
+      const g = grade(a.lossCp);
+      play.grades = play.grades.filter((x) => x.ply !== ply);
+      play.grades.push({ ply, g });
+      T.coachLine = `Ваш ход ${sanRu(san)} — ${coachText(g, a.bestSan, san, a.bestCaptured)}`;
+      if ((ctl.phase === 'piece' && flow.step === 'type') || ctl.phase === 'over') T.render(false);
+    })();
+    play.coachPending = job;
+    job.finally(() => {
+      if (play.coachPending === job) play.coachPending = null;
+    });
   }
 
   async function askBot() {

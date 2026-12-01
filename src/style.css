@@ -183,3 +183,28 @@ svg.arrow { position: absolute; inset: 0; width: 100%; height: 100%; pointer-eve
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+button.help:disabled { opacity: .45; cursor: default; }
+
+/* плитки и половины экрана — настоящие кнопки */
+button.tile, button.half { font: inherit; color: inherit; border: 2px solid rgba(255, 255, 255, .06); text-align: center; padding: 0; }
+button.half { border: 0; }
+/* фокус с клавиатуры — голубая рамка, отличается от жёлтой рамки взгляда */
+button.tile:focus-visible, button.half:focus-visible, button.help:focus-visible { outline: 4px solid var(--info); outline-offset: 3px; }
+
+/* узкий экран: подписи переносятся и не обрезаются */
+.tile-label, .tile-sub { max-width: 100%; padding: 0 6px; overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .tiles-status { padding: 8px 12px; }
+  .tiles-step { font-size: 19px; }
+  .tiles-status small { font-size: 13px; }
+  .tiles-grid, .tiles-nav { gap: 10px; }
+  .tiles-side { gap: 10px; }
+  .tile-label { font-size: 18px; }
+  .tile-sub { font-size: 13px; }
+  .tile-glyph { font-size: 34px; }
+  .tile.dwelling::after { width: 36px; height: 36px; right: 6px; top: 6px; }
+}
+@media (max-width: 700px) {
+  .tiles-grid[data-size] .tile-label { font-size: 20px; }
+  .tiles-grid[data-size] .tile-glyph { font-size: 40px; }
+}

@@ -38,6 +38,13 @@ export const FEATURE_SETS: number[][] = [
   [...IRIS, ...OPEN, ...QUAD, ...HEAD],
   [...IRIS, ...OPEN, ...QUAD, ...HEAD, ...POS],
 ];
+/** Наборы для управления головой: нос ведёт курсор, глаза только уточняют. */
+export const HEAD_SETS: number[][] = [
+  HEAD,
+  [...HEAD, ...POS],
+  [...IRIS, ...HEAD],
+  [...IRIS, ...HEAD, ...POS],
+];
 export const LAMBDAS = [0.3, 3, 30];
 export const DEFAULT_CHOICE: Choice = { ix: [...IRIS, ...HEAD], lx: 3, iy: [...IRIS, ...OPEN, ...HEAD], ly: 3 };
 
@@ -103,14 +110,14 @@ function lopoAxis(points: PointSamples[], idx: number[], lambda: number, axis: '
   });
 }
 
-export function selectMap(points: PointSamples[]): Selection {
+export function selectMap(points: PointSamples[], sets: number[][] = FEATURE_SETS): Selection {
   const usable = points.filter((p) => p.samples.length > 0);
-  if (usable.length < 5) return { choice: DEFAULT_CHOICE, lopoMedian: NaN, lopoFull: NaN };
+  if (usable.length < 5) return { choice: { ix: sets[sets.length - 1], lx: 3, iy: sets[sets.length - 1], ly: 3 }, lopoMedian: NaN, lopoFull: NaN };
   let best = { x: Infinity, y: Infinity };
   const choice: Choice = { ...DEFAULT_CHOICE };
   const errX: Record<string, number[]> = {};
   const errY: Record<string, number[]> = {};
-  for (const idx of FEATURE_SETS) {
+  for (const idx of sets) {
     for (const lambda of LAMBDAS) {
       const key = `${idx.join(',')}|${lambda}`;
       errX[key] = lopoAxis(usable, idx, lambda, 'x');
@@ -132,6 +139,6 @@ export function selectMap(points: PointSamples[]): Selection {
   }
   const comb = (ex: number[], ey: number[]) => percentile(ex.map((v, i) => Math.hypot(v, ey[i])), 0.5);
   const kx = `${choice.ix.join(',')}|${choice.lx}`, ky = `${choice.iy.join(',')}|${choice.ly}`;
-  const full = `${FEATURE_SETS[FEATURE_SETS.length - 1].join(',')}|0.3`;
+  const full = `${sets[sets.length - 1].join(',')}|0.3`;
   return { choice, lopoMedian: comb(errX[kx], errY[ky]), lopoFull: comb(errX[full], errY[full]) };
 }

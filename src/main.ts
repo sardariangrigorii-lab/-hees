@@ -21,6 +21,8 @@ const settings = {
   zoom: (params.get('zoom') ?? 'auto') as 'auto' | 'always' | 'never' | 'scan',
   test: params.get('test'), // 'accuracy' — экран проверки точности
   cursor: params.get('cursor') !== '0',
+  // 'head' — управление поворотом головы (точнее), 'eyes' — только глаза
+  input: (params.get('input') ?? '') as '' | 'eyes' | 'head',
 };
 const ASSET_BASE = new URL('./', location.href).href;
 const SAVE_KEY = 'chess-gaze-pgn';
@@ -53,6 +55,19 @@ interface GazeSample {
 }
 
 const calibrator = new Calibrator();
+const INPUT_KEY = 'chess-gaze-input';
+function inputMode(): 'eyes' | 'head' {
+  if (settings.input) return settings.input;
+  try {
+    return localStorage.getItem(INPUT_KEY) === 'head' ? 'head' : 'eyes';
+  } catch {
+    return 'eyes';
+  }
+}
+function setInputMode(m: 'eyes' | 'head') {
+  settings.input = m;
+  try { localStorage.setItem(INPUT_KEY, m); } catch { /* без сохранения */ }
+}
 const smoother = new GazeSmoother();
 let handler: ((s: GazeSample) => void) | null = null;
 let lastPointT = 0;
@@ -182,11 +197,24 @@ async function showSetup() {
   const row = el('div');
   const go = el('button', 'help', 'Начать калибровку');
   const fs = el('button', 'help', 'На весь экран');
-  row.append(go, ' ', fs);
+  const modeBtn = el('button', 'help');
+  const showMode = () => {
+    modeBtn.textContent = inputMode() === 'head' ? 'Управление: голова + глаза (нажмите, чтобы сменить)' : 'Управление: только глаза (нажмите, чтобы сменить)';
+    hint.textContent =
+      inputMode() === 'head'
+        ? 'Сядьте прямо, 50–70 см от экрана. Наводите на цель кончик носа, как указкой, — небольшими поворотами головы.'
+        : 'Сядьте прямо, лицо примерно в 50–70 см от экрана, свет спереди. Во время игры старайтесь не двигать головой.';
+  };
+  modeBtn.onclick = () => {
+    setInputMode(inputMode() === 'head' ? 'eyes' : 'head');
+    showMode();
+  };
+  row.append(go, ' ', fs, ' ', modeBtn);
   s.append(h, p, prev, hint, row);
   app.append(s);
   fs.onclick = () => document.documentElement.requestFullscreen?.().catch(() => {});
 
+  showMode();
   try {
     if (!tracker) throw new Error('нет трекера');
     if (!tracker.active) {
@@ -301,7 +329,8 @@ async function recordPoints(points: [number, number][], dot: HTMLElement, note: 
       dot.classList.remove('shrink');
       dot.style.left = `${x}px`;
       dot.style.top = `${y}px`;
-      note.textContent = attempt ? 'Ещё раз: смотрите на точку' : 'Смотрите на точку';
+      const what = inputMode() === 'head' ? 'наведите нос на точку' : 'смотрите на точку';
+      note.textContent = attempt ? `Ещё раз: ${what}` : what[0].toUpperCase() + what.slice(1);
       await sleep(900);
       dot.classList.add('shrink');
       const { features, st } = await collect(1300, 3000, 12);
@@ -326,6 +355,8 @@ async function runCalibration() {
   await sleep(600);
 
   calibLog.length = 0;
+  calibrator.mode = inputMode();
+  sessionData.input = calibrator.mode;
   const before = stats.total;
   const calib = await recordPoints(CALIB_POINTS, dot, note);
   try {

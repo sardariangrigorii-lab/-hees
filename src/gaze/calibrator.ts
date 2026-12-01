@@ -3,7 +3,7 @@
 
 import { FEATURE_DIM } from './features';
 import { percentile, type Sample } from './regression';
-import { fitMap, predictMap, selectMap, DEFAULT_CHOICE, type Choice, type MapModel, type Selection } from './select';
+import { fitMap, predictMap, selectMap, DEFAULT_CHOICE, FEATURE_SETS, HEAD_SETS, type Choice, type MapModel, type Selection } from './select';
 
 export interface PointRecording {
   x: number;
@@ -38,6 +38,9 @@ export class Calibrator {
     return this.model !== null;
   }
 
+  /** 'eyes' — только взгляд, 'head' — курсор ведёт поворот головы */
+  mode: 'eyes' | 'head' = 'eyes';
+
   setCalibration(points: PointRecording[]): void {
     this.base = [];
     this.adapt = [];
@@ -49,7 +52,7 @@ export class Calibrator {
     }));
     this.base = per.flatMap((p) => p.samples);
     if (this.base.length < 15) throw new Error('слишком мало замеров: лицо не было видно');
-    this.selection = selectMap(per);
+    this.selection = selectMap(per, this.mode === 'head' ? HEAD_SETS : FEATURE_SETS);
     this.choice = this.selection.choice;
     this.refit();
   }

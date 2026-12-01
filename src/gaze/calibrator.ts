@@ -2,7 +2,8 @@
 // по подтверждённым ходам игрока (игрок подтвердил — значит, смотрел именно туда).
 
 import { FEATURE_DIM } from './features';
-import { fitRobust, percentile, predict, type GazeModel, type Sample } from './regression';
+import { percentile, type Sample } from './regression';
+import { fitMap, predictMap, selectMap, DEFAULT_CHOICE, type Choice, type MapModel, type Selection } from './select';
 
 export interface PointRecording {
   x: number;
@@ -26,7 +27,10 @@ const ADAPT_WEIGHT = 0.7;
 export class Calibrator {
   private base: Sample[] = [];
   private adapt: Sample[] = [];
-  private model: GazeModel | null = null;
+  private model: MapModel | null = null;
+  private choice: Choice = DEFAULT_CHOICE;
+  /** итог выбора карты: какие признаки и какая ошибка «без одной точки» */
+  selection: Selection | null = null;
   /** ошибки (px) последних проверок: валидация и подтверждённые ходы */
   private errors: number[] = [];
 
@@ -38,30 +42,41 @@ export class Calibrator {
     this.base = [];
     this.adapt = [];
     this.errors = [];
-    for (const p of points) {
-      for (const f of trimPoint(p)) {
-        if (f.length === FEATURE_DIM) this.base.push({ f, x: p.x, y: p.y, w: 1 });
-      }
-    }
+    const per = points.map((p) => ({
+      x: p.x,
+      y: p.y,
+      samples: trimPoint(p).filter((f) => f.length === FEATURE_DIM).map((f) => ({ f, x: p.x, y: p.y, w: 1 })),
+    }));
+    this.base = per.flatMap((p) => p.samples);
     if (this.base.length < 15) throw new Error('слишком мало замеров: лицо не было видно');
+    this.selection = selectMap(per);
+    this.choice = this.selection.choice;
     this.refit();
   }
 
   private refit() {
-    this.model = fitRobust([...this.base, ...this.adapt], 1).model;
+    this.model = fitMap([...this.base, ...this.adapt], this.choice);
   }
 
   predict(f: number[]): { x: number; y: number } | null {
-    return this.model ? predict(this.model, f) : null;
+    return this.model ? predictMap(this.model, f) : null;
   }
 
   /** Ошибка на независимой точке (px), считается медианой по её кадрам. */
   measureError(rec: PointRecording): number[] {
     if (!this.model) return [];
     return trimPoint(rec).map((f) => {
-      const p = predict(this.model!, f);
+      const p = predictMap(this.model!, f);
       return Math.hypot(p.x - rec.x, p.y - rec.y);
     });
+  }
+
+  /** После проверки точки проверки тоже идут в карту: больше данных для игры. */
+  addPoints(points: PointRecording[]): void {
+    for (const p of points) {
+      for (const f of trimPoint(p)) if (f.length === FEATURE_DIM) this.base.push({ f, x: p.x, y: p.y, w: 1 });
+    }
+    if (this.model) this.refit();
   }
 
   setValidationErrors(perPointMedians: number[]) {
@@ -72,7 +87,7 @@ export class Calibrator {
   addConfirmed(x: number, y: number, features: number[][]): void {
     if (!this.model || features.length === 0) return;
     const errs = features.map((f) => {
-      const p = predict(this.model!, f);
+      const p = predictMap(this.model!, f);
       return Math.hypot(p.x - x, p.y - y);
     });
     this.errors.push(percentile(errs, 0.5));

@@ -354,6 +354,12 @@ async function runCalibration() {
   const valid = await recordPoints(VALID_POINTS, dot, note);
   const medians = valid.map((r) => percentile(calibrator.measureError(r), 0.5)).filter((v) => Number.isFinite(v));
   calibrator.setValidationErrors(medians.length ? medians : [200]);
+  // ошибка уже измерена на независимых точках — теперь и они идут в карту
+  calibrator.addPoints(valid);
+  sessionData.calibration = calib;
+  sessionData.validation = valid;
+  sessionData.validationMedians = medians;
+  sessionData.selection = calibrator.selection;
   showResults(medians);
 }
 
@@ -376,6 +382,31 @@ function showMessage(text: string, next: () => void, details = '') {
   setTimeout(go, details ? 30000 : 6000);
 }
 
+// ---------- данные сессии для разбора ----------
+const sessionData: Record<string, unknown> = {
+  version: 2,
+  userAgent: navigator.userAgent,
+};
+(window as any).__session = sessionData;
+
+/** Кнопка для помощника: сохраняет записи калибровки и проверки в файл, чтобы разобрать их отдельно. */
+function downloadButton(): HTMLElement {
+  const b = el('button', 'help', 'Скачать данные калибровки');
+  b.onclick = (e) => {
+    e.stopPropagation();
+    sessionData.screen = { w: innerWidth, h: innerHeight, dpr: devicePixelRatio, layout: gameLayout() };
+    sessionData.camera = tracker ? { w: tracker.video.videoWidth, h: tracker.video.videoHeight } : null;
+    sessionData.savedAt = new Date().toISOString();
+    const blob = new Blob([JSON.stringify(sessionData)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `chess-gaze-calibration-${Date.now()}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+  return b;
+}
+
 // ---------- экран выбора из двух половин ----------
 function halvesScreen(summaryHtml: string, left: [string, string], right: [string, string], onPick: (side: 'left' | 'right') => void) {
   cursorVisible = true;
@@ -388,6 +419,12 @@ function halvesScreen(summaryHtml: string, left: [string, string], right: [strin
   wrap.append(a, b);
   const sum = el('div', 'summary');
   sum.innerHTML = summaryHtml;
+  if (!settings.mouse) {
+    const row = el('div');
+    row.style.marginTop = '8px';
+    row.append(downloadButton());
+    sum.append(row);
+  }
   app.append(wrap, sum);
   const gt = new GazeTargets();
   gt.sel.opts.dwellMs = Math.max(settings.dwellMs, 1500);
@@ -431,7 +468,11 @@ function showResults(medians: number[]) {
     cells < 0.5 ? 'Отличная точность.' : cells < 1.2 ? 'Хорошая точность.' : cells < 2.5 ? 'Средняя точность, игра поможет увеличением.' : 'Точность низкая, лучше откалибровать ещё раз.';
   const html =
     `<b>${verdict}</b><br>Ошибка: медиана ${Math.round(med)} px (${cells.toFixed(2)} клетки), 80% — ${Math.round(p80)} px.` +
-    `<br>${modeText()}<br><small>Проверено точек: ${medians.length} из ${VALID_POINTS.length}</small>`;
+    `<br>${modeText()}<br><small>Проверено точек: ${medians.length} из ${VALID_POINTS.length}` +
+    (calibrator.selection && Number.isFinite(calibrator.selection.lopoMedian)
+      ? ` · оценка карты: ${Math.round(calibrator.selection.lopoMedian)} px (полная модель дала бы ${Math.round(calibrator.selection.lopoFull)} px)`
+      : '') +
+    `</small>`;
   console.info('[calibration]', { medians, med, p80, cell: gameLayout().cell });
   (window as any).__calibration = { medians, med, p80, cell: gameLayout().cell };
   const testing = settings.test === 'accuracy';
@@ -764,6 +805,7 @@ async function runAccuracyTest() {
     rows.push({ square: name, hit: valid.length ? hits / valid.length : 0, medCells: percentile(errs, 0.5), frames: pts.length, withPoint: valid.length });
   }
   (window as any).__accuracy = rows;
+  sessionData.accuracy = rows;
   console.info('[accuracy]', rows);
   const table =
     '<table class="acc"><tr><th>Клетка</th><th>Попадания</th><th>Ошибка, клеток</th><th>Кадры с точкой</th></tr>' +

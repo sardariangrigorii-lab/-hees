@@ -439,8 +439,8 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false): Pr
   const targets = items.map((it, i) => {
     const r = it.e.getBoundingClientRect();
     const c = { id: it.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0 };
-    if (it.id === 'pause' || it.id === 'confirm') return { ...c, shape: 'vline' as const, hw: 0, hh: r.height / 2 - 40, dir: 1, phase: it.id === 'pause' ? Math.PI / 2 : (3 * Math.PI) / 2, strict: true, periodMs: (4 * (r.height / 2 - 40) * 1000) / EDGE_SPEED };
-    if (it.edge) return { ...c, shape: 'hline' as const, hw: r.width / 2 - 40, hh: 0, dir: 1, phase: it.id === 'back' ? Math.PI : 0, strict: true, periodMs: (4 * (r.width / 2 - 40) * 1000) / EDGE_SPEED };
+    if (it.id === 'pause' || it.id === 'confirm') return { ...c, shape: 'vline' as const, hw: 0, hh: r.height / 2 - 70, dir: 1, phase: it.id === 'pause' ? Math.PI / 2 : (3 * Math.PI) / 2, strict: true, periodMs: (4 * (r.height / 2 - 70) * 1000) / EDGE_SPEED };
+    if (it.edge) return { ...c, shape: 'hline' as const, hw: r.width / 2 - 150, hh: 0, dir: 1, phase: it.id === 'back' ? Math.PI : 0, strict: true, periodMs: (4 * (r.width / 2 - 150) * 1000) / EDGE_SPEED };
     return { ...c, shape: 'rect' as const, ...framePath(r, it.id.startsWith('sector') ? 16 : 9), dir: i % 2 ? -1 : 1, phase: ph[i - 4] };
   });
   // свет каждой цели записывается целиком: сначала по этим кадрам строится карта взгляда,
@@ -544,7 +544,7 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false): Pr
   const tiles = Object.keys(res).filter((k) => !EDGES.includes(k)).map(sc) as number[];
   const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, Math.round(v * 100) / 100));
   // порог — чуть ниже того, что получилось у игрока, но не ниже 0,6: случайные совпадения не проходят
-  if (edges.length === 4 && Math.min(...edges) > 0.5) profile.edgeMin = clamp(Math.min(...edges) - 0.1, 0.6, 0.85);
+  if (edges.length === 4 && Math.min(...edges) > 0.5) profile.edgeMin = clamp(Math.min(...edges) - 0.15, 0.6, 0.75);
   if (tiles.length >= 4 && percentile(tiles, 0.5) > 0.5) profile.purMin = clamp(percentile(tiles, 0.5) - 0.12, 0.6, 0.85);
   saveProf();
   return true;
@@ -580,19 +580,20 @@ async function runFollowSetup() {
 }
 
 /** Выбор «белые или чёрные» перед игрой. Незаконченная партия тем же цветом продолжается. */
-function chooseColor() {
+function chooseColor(fresh = false) {
   const saved = storage.get(SAVE_KEY);
   const cont = (c: 'w' | 'b') => (saved && profile.playing === c ? ' — продолжить партию' : '');
   halvesScreen(
-    '<b>Настройка готова.</b><br>Чем играете?',
+    fresh ? '<b>Новая партия.</b><br>Чем играете?' : '<b>Настройка готова.</b><br>Чем играете?',
     ['Белыми', 'Посмотрите сюда' + cont('w')],
     ['Чёрными', 'Посмотрите сюда' + cont('b')],
     (side) => {
       const c = side === 'left' ? 'w' : 'b';
       profile.color = c;
-      if (profile.playing !== c) {
+      if (fresh || profile.playing !== c) {
         profile.playing = c;
         storage.set(SAVE_KEY, '');
+        tilesSession = null; // новая партия за выбранный цвет
       }
       saveProf();
       showGame();
@@ -1536,8 +1537,8 @@ function showTilesGame() {
       // путь — по рамке плитки, чуть внутри края
       if (p.edge) {
         // туда-обратно во всю ширину края, медленно (EDGE_SPEED); «Пауза» и «Назад» — в противоположные стороны
-        if (p.id === 'pause' || p.id === 'confirm') return { id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'vline' as const, hw: 0, hh: r.height / 2 - 40, dir: 1, phase: p.phase, strict: true, periodMs: (4 * (r.height / 2 - 40) * 1000) / EDGE_SPEED, rect: r, p };
-        return { id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'hline' as const, hw: r.width / 2 - 40, hh: 0, dir: 1, phase: p.phase, strict: true, periodMs: (4 * (r.width / 2 - 40) * 1000) / EDGE_SPEED, rect: r, p };
+        if (p.id === 'pause' || p.id === 'confirm') return { id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'vline' as const, hw: 0, hh: r.height / 2 - 70, dir: 1, phase: p.phase, strict: true, periodMs: (4 * (r.height / 2 - 70) * 1000) / EDGE_SPEED, rect: r, p };
+        return { id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'hline' as const, hw: r.width / 2 - 150, hh: 0, dir: 1, phase: p.phase, strict: true, periodMs: (4 * (r.width / 2 - 150) * 1000) / EDGE_SPEED, rect: r, p };
       }
       // маленький медленный круг в центре цели: одинаковый размер и скорость во всех плитках
       return { id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'rect' as const, ...framePath(r, p.el.classList.contains('sector') ? 16 : 9), dir: p.dir, phase: p.phase, rect: r, p };
@@ -1716,6 +1717,13 @@ function showTilesGame() {
     if (id === 'new-yes' && ctl.game.history().length) addGame({ date: new Date().toISOString(), result: 'stopped', moves: Math.ceil(ctl.game.history().length / 2), level: botLevel() });
     if (id === 'undo' && ctl.phase === 'over') removeLastGame();
     const before = ctl.phase === 'confirm' ? { fen: ctl.game.fen(), from: ctl.selected!, to: ctl.dest!, promotion: ctl.promotion ?? undefined } : null;
+    // новая партия: сначала выбор «Белыми / Чёрными»
+    if (id === 'new-yes' || (id === 'new' && ctl.phase === 'over')) {
+      newGameReset();
+      storage.set(SAVE_KEY, '');
+      handler = null;
+      return chooseColor(true);
+    }
     // новая партия — за выбранный цвет
     if (id === 'new-yes' || id === 'level-up' || (id === 'new' && ctl.phase !== 'paused')) ctl.player = profile.playing = profile.color;
     saveProf();

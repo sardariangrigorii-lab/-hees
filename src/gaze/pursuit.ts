@@ -53,8 +53,8 @@ export const PURSUIT_DEFAULTS: PursuitOpts = {
   holdMs: 500,
   minStdPx: 15,
   freezeMs: 1000,
-  edgeMin: 0.8,
-  edgeFlat: 0.6,
+  edgeMin: 0.7,
+  edgeFlat: 0.8,
   edgeHoldMs: 3000,
   jumpPx: 150,
 };
@@ -288,8 +288,8 @@ export class PursuitSelector {
             seg.push([da[a1] - da[a0], ga[a1] - ga[a0]]);
           }
           const maxd = Math.max(...seg.map(([dd]) => Math.abs(dd)));
-          const steady = nseg >= 2 && seg.every(([dd, dg]) => Math.abs(dd) <= Math.max(1, 0.4 * maxd) || (Math.sign(dg) === Math.sign(dd) && Math.abs(dg) > 0.3 * Math.abs(dd)));
-          best = Math.max(best, flat && steady && k > 0.4 && k < 1.6 ? ra : Math.min(ra, 0.2));
+          const steady = nseg >= 2 && seg.every(([dd, dg]) => Math.abs(dd) <= Math.max(1, 0.4 * maxd) || (Math.sign(dg) === Math.sign(dd) && Math.abs(dg) > 0.15 * Math.abs(dd)));
+          best = Math.max(best, flat && steady && k > 0.2 && k < 2.5 ? ra : Math.min(ra, 0.2));
           continue;
         }
         const ry = pearson(gy, dy);

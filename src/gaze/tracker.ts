@@ -49,43 +49,18 @@ export class Tracker {
     }
   }
 
-  /** номер запуска: поток, пришедший после stop() или нового запуска, сразу закрывается */
-  private gen = 0;
-  private starting: Promise<void> | null = null;
-
-  /** Запуск камеры. Одновременно идёт не больше одного запуска. */
-  startCamera(): Promise<void> {
-    if (this.running) return Promise.resolve();
-    if (this.starting) return this.starting;
-    const gen = ++this.gen;
-    const job = (async () => {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
-        audio: false,
-      });
-      if (gen !== this.gen) {
-        // пока ждали разрешения, вкладку скрыли или камеру остановили — этот поток не нужен
-        stream.getTracks().forEach((t) => t.stop());
-        return;
-      }
-      this.stream = stream;
-      this.video.srcObject = stream;
-      await this.video.play();
-      if (gen !== this.gen) return;
-      this.running = true;
-      this.loop();
-    })();
-    this.starting = job;
-    const clear = () => {
-      if (this.starting === job) this.starting = null;
-    };
-    job.then(clear, clear);
-    return job;
+  async startCamera() {
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+      audio: false,
+    });
+    this.video.srcObject = this.stream;
+    await this.video.play();
+    this.running = true;
+    this.loop();
   }
 
   stop() {
-    this.gen++;
-    this.starting = null;
     this.running = false;
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;

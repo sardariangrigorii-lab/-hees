@@ -101,16 +101,14 @@ interface Search {
 }
 
 function tick(s: Search) {
-  if (++s.nodes % 64 === 0 && performance.now() > s.deadline) throw new Timeout();
+  if (++s.nodes % 512 === 0 && performance.now() > s.deadline) throw new Timeout();
 }
 
 function negamax(game: Chess, depth: number, alpha: number, beta: number, ply: number, s: Search): number {
   tick(s);
-  // те же правила окончания, что и в партии: 50 ходов и голые короли — ничья
-  if (ply > 0 && (game.isDrawByFiftyMoves() || game.isInsufficientMaterial())) return 0;
   const moves = game.moves({ verbose: true });
   if (moves.length === 0) return game.inCheck() ? -MATE + ply : 0;
-  if (depth === 0) return quiesce(game, alpha, beta, 3, s, ply);
+  if (depth === 0) return quiesce(game, alpha, beta, 3, s);
   let best = -Infinity;
   for (const m of orderMoves(moves)) {
     game.move(m);
@@ -123,23 +121,15 @@ function negamax(game: Chess, depth: number, alpha: number, beta: number, ply: n
   return best;
 }
 
-function quiesce(game: Chess, alpha: number, beta: number, left: number, s: Search, ply = 0): number {
+function quiesce(game: Chess, alpha: number, beta: number, left: number, s: Search): number {
   tick(s);
-  if (game.isDrawByFiftyMoves() || game.isInsufficientMaterial()) return 0;
-  const all = game.moves({ verbose: true });
-  if (all.length === 0) return game.inCheck() ? -MATE + ply : 0;
-  // под шахом «стоять на месте» нельзя: считаем все ответы на шах, а не только взятия
-  const inCheck = game.inCheck();
   const stand = (game.turn() === 'w' ? 1 : -1) * evaluate(game);
-  if (!inCheck) {
-    if (stand >= beta || left === 0) return stand;
-    if (stand > alpha) alpha = stand;
-  } else if (left === 0) return stand;
-  else alpha = Math.max(alpha, -MATE);
-  const caps = orderMoves(inCheck ? all : all.filter((m) => m.captured || m.promotion));
+  if (stand >= beta || left === 0) return stand;
+  if (stand > alpha) alpha = stand;
+  const caps = orderMoves(game.moves({ verbose: true }).filter((m) => m.captured || m.promotion));
   for (const m of caps) {
     game.move(m);
-    const v = -quiesce(game, -beta, -alpha, left - 1, s, ply + 1);
+    const v = -quiesce(game, -beta, -alpha, left - 1, s);
     game.undo();
     if (v >= beta) return v;
     if (v > alpha) alpha = v;

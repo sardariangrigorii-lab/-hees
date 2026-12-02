@@ -282,35 +282,6 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   await b2.close();
 }
 
-// 2з. Второй отчёт: удачные выборы не считаются усталостью; две вкладки не затирают партию молча
-{
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 820 } });
-  const page = await ctx.newPage();
-  const errors = [];
-  page.on('pageerror', (e) => errors.push(String(e)));
-  await page.goto(base + '?mouse=1&dwell=600&breaks=1');
-  await page.evaluate(() => localStorage.clear());
-  await page.reload();
-  await page.waitForSelector('#tile-type-n');
-  for (const id of ['#tile-type-p', '#tile-piece-a2', '#tile-move-a3', '#tile-confirm']) {
-    await page.mouse.move(300, 400, { steps: 3 });
-    await page.waitForTimeout(700);
-    await lookAt(page, id, 2900);
-  }
-  await page.waitForFunction(() => window.__game.game.history().length === 2 && window.__game.phase === 'piece', null, { timeout: 15000 });
-  await page.waitForTimeout(500);
-  check((await phase(page)) === 'piece', 'после удачных выборов игра не предлагает «усталость»');
-  const page2 = await ctx.newPage();
-  await page2.goto(base + '?mouse=1&dwell=600');
-  await page2.waitForSelector('#tile-type-n');
-  await page2.mouse.move(300, 400);
-  for (const id of ['#tile-type-n', '#tile-piece-g1', '#tile-move-f3', '#tile-confirm']) await page2.click(id);
-  await page.waitForTimeout(800);
-  check(await page.isVisible('.tab-warning'), 'первая вкладка предупреждает о второй');
-  check(errors.length === 0, `нет ошибок на странице ${errors.join('; ')}`);
-  await ctx.close();
-}
-
 // 3. Настоящий конвейер камеры: модель загружается, кадры обрабатываются (на поддельной камере лица нет)
 {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });

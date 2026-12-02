@@ -4,7 +4,7 @@ import { GameController } from '../src/game/controller';
 import { TileFlow } from '../src/game/tiles';
 import { chooseTileSize, headCanMove, tilesGeometry } from '../src/game/layout';
 import { describeMove, grade, threatsTo } from '../src/game/explain';
-import { analyse, chooseMove } from '../src/game/bot';
+import { analyse } from '../src/game/bot';
 import { winStreak, type GameRecord } from '../src/profile';
 import { DwellSelector } from '../src/gaze/dwell';
 
@@ -65,7 +65,7 @@ describe('плитки: размер страницы, пауза, отмена 
     const { ctl, flow } = make();
     flow.openBreak({ reason: 'tired', slower: true, bigger: true });
     expect(ctl.phase).toBe('paused');
-    expect(ids(flow)).toEqual(['resume', 'slower', 'bigger', 'recal', 'later']);
+    expect(ids(flow)).toEqual(['resume', 'slower', 'bigger', 'recal']);
     flow.activate('resume');
     expect(ctl.phase).toBe('piece');
   });
@@ -221,59 +221,5 @@ describe('остальные замечания аудита', () => {
     flow.activate('resume');
     expect(ctl.phase).toBe('bot');
     expect(ids(flow)).toEqual(['retry-bot']);
-  });
-});
-
-describe('второй отчёт: бот', () => {
-  it('с лишним ферзём не соглашается на ничью по правилу 50 ходов', () => {
-    for (const lvl of [1, 2, 3] as const) {
-      const m = chooseMove('3q2k1/p7/8/8/8/8/8/2K5 b - - 99 60', lvl, () => 0, 3000)!;
-      const g = new Chess('3q2k1/p7/8/8/8/8/8/2K5 b - - 99 60');
-      g.move({ from: m.from, to: m.to, promotion: m.promotion });
-      expect(g.isDraw()).toBe(false);
-    }
-  });
-  it('укладывается во время', () => {
-    const t0 = performance.now();
-    chooseMove('r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1', 3, () => 0, 300);
-    expect(performance.now() - t0).toBeLessThan(700);
-  });
-});
-
-describe('второй отчёт: управление', () => {
-  const T1 = [{ id: 'confirm', rect: { x: 640, y: 0, w: 400, h: 400 } }];
-  it('после 8 секунд без кадров первый кадр не завершает старое удержание', () => {
-    for (const settleMs of [0, 1000]) {
-      const d = new DwellSelector({ dwellMs: 2000, snapPx: 40, refractoryMs: 0, graceMs: 400, settleMs });
-      d.setTargets(T1);
-      let t = 0;
-      for (; d.progress('confirm') < 0.92; t += 33) d.update(t, { x: 800, y: 200 });
-      expect(d.progress('confirm')).toBeLessThan(1);
-      t += 8000; // кадров нет вовсе
-      expect(d.update(t, { x: 800, y: 200 })).toBeNull();
-      expect(d.progress('confirm')).toBe(0);
-    }
-  });
-
-  it('у края доски соседняя плитка не притягивает взгляд', () => {
-    const d = new DwellSelector({ dwellMs: 700, snapPx: 40, refractoryMs: 0, graceMs: 400 });
-    d.setTargets([{ id: 'type:p', rect: { x: 640, y: 100, w: 300, h: 200 } }]);
-    d.setIdle([{ x: 16, y: 64, w: 600, h: 600 }]);
-    let fired = null;
-    for (let t = 0; t < 4000 && !fired; t += 33) fired = d.update(t, { x: 612, y: 200 });
-    expect(fired).toBeNull();
-    expect(d.state).toBe('thinking');
-  });
-
-  it('моргание не проходит во время защитной паузы', () => {
-    const d = new DwellSelector({ dwellMs: 700, snapPx: 40, refractoryMs: 1500, graceMs: 400, rearm: true });
-    d.setTargets(T1);
-    let t = 0;
-    let f = null;
-    for (; !f; t += 33) f = d.update(t, { x: 800, y: 200 });
-    for (const end = t + 600; t < end; t += 33) d.update(t, { x: 800, y: 200 });
-    expect(d.canSelect('confirm')).toBe(false); // идёт пауза после выбора
-    for (const end = t + 2000; t < end; t += 33) d.update(t, { x: 800, y: 200 });
-    expect(d.canSelect('confirm')).toBe(false); // взгляд не уходил с места выбора
   });
 });

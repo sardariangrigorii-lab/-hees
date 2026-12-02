@@ -40,9 +40,12 @@ export class GameController {
   zoom: number | null = null;
   lastMove: { from: string; to: string } | null = null;
   private pausedFrom: Phase = 'piece';
+  /** за кого играет человек; другой цвет — бот */
+  player: 'w' | 'b' = 'w';
   message = '';
 
-  constructor(private opts: ControllerOptions, pgn?: string) {
+  constructor(private opts: ControllerOptions, pgn?: string, player: 'w' | 'b' = 'w') {
+    this.player = player;
     this.game = new Chess();
     if (pgn) {
       try {
@@ -212,8 +215,8 @@ export class GameController {
   /** Вернуть свой последний ход: снимается ответ чёрных и ход белых. Партия продолжается с хода белых. */
   undo(): boolean {
     if (!this.game.history().length) return false;
-    if (this.game.turn() === 'w') this.game.undo(); // ответ чёрных
-    if (this.game.turn() === 'b') this.game.undo(); // свой ход
+    if (this.game.turn() === this.player) this.game.undo(); // ответ бота
+    if (this.game.turn() !== this.player) this.game.undo(); // свой ход
     const last = this.game.history({ verbose: true }).at(-1);
     this.lastMove = last ? { from: last.from, to: last.to } : null;
     this.selected = this.dest = null;
@@ -231,7 +234,7 @@ export class GameController {
     this.lastMove = { from: r.from, to: r.to };
     this.opts.save?.(this.game.pgn());
     this.afterPosition();
-    if (this.phase === 'piece') this.message = `Чёрные: ${r.san}. Ваш ход.`;
+    if (this.phase === 'piece') this.message = `${this.player === 'w' ? 'Чёрные' : 'Белые'}: ${r.san}. Ваш ход.`;
   }
 
   private setZoomForPhase() {
@@ -246,13 +249,13 @@ export class GameController {
   private afterPosition() {
     if (this.game.isGameOver()) {
       this.phase = 'over';
-      if (this.game.isCheckmate()) this.message = this.game.turn() === 'w' ? 'Мат. Победили чёрные.' : 'Мат! Вы победили.';
+      if (this.game.isCheckmate()) this.message = this.game.turn() === this.player ? `Мат. Победили ${this.player === 'w' ? 'чёрные' : 'белые'}.` : 'Мат! Вы победили.';
       else this.message = 'Ничья.';
       return;
     }
-    if (this.game.turn() === 'b') {
+    if (this.game.turn() !== this.player) {
       this.phase = 'bot';
-      this.message = 'Чёрные думают…';
+      this.message = `${this.player === 'w' ? 'Чёрные' : 'Белые'} думают…`;
     } else {
       this.phase = 'piece';
       this.setZoomForPhase();

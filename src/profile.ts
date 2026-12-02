@@ -32,6 +32,9 @@ export interface Profile {
   edgeFlat: number;
   /** шаг «свет вдоль края» уже пройден */
   edgeTuned?: boolean;
+  /** за кого играть в следующей партии и за кого идёт текущая */
+  color: 'w' | 'b';
+  playing: 'w' | 'b';
 }
 
 export const DEFAULT_PROFILE: Profile = {
@@ -50,7 +53,9 @@ export const DEFAULT_PROFILE: Profile = {
   purMin: 0.75,
   purHold: 500,
   edgeMin: 0.8,
-  edgeFlat: 1,
+  edgeFlat: 0.6,
+  color: 'w',
+  playing: 'w',
 };
 
 const KEY = 'chess-gaze-profile';
@@ -83,10 +88,12 @@ export function loadProfile(): Profile {
   if (![6, 4, 1].includes(p.size)) p.size = 6;
   if (![1, 2, 3].includes(p.level)) p.level = 2;
   if (p.select !== 'dwell') p.select = 'pursuit';
-  if (!(p.purMin >= 0.65 && p.purMin <= 0.9)) p.purMin = 0.75;
+  if (p.color !== 'b') p.color = 'w';
+  if (p.playing !== 'b') p.playing = 'w';
+  if (!(p.purMin >= 0.6 && p.purMin <= 0.9)) p.purMin = 0.75;
   if (!(p.purHold >= 400 && p.purHold <= 900)) p.purHold = 500;
   if (!(p.edgeMin >= 0.6 && p.edgeMin <= 0.85)) p.edgeMin = 0.8;
-  if (!(p.edgeFlat >= 0.7 && p.edgeFlat <= 1.6)) p.edgeFlat = 1;
+  if (!(p.edgeFlat >= 0.4 && p.edgeFlat <= 0.8)) p.edgeFlat = 0.6;
   return p;
 }
 

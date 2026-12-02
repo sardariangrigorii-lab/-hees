@@ -24,6 +24,7 @@ export interface MenuLabels {
   blink: string;
   side: string;
   select: string;
+  color: string;
 }
 
 /** Что предложить в перерыве. */
@@ -38,7 +39,7 @@ export type Menu = 'main' | 'break' | 'confirm-new';
 
 /** Действие, которое выполняет сама игра (настройка, перекалибровка и т. п.). */
 export type Action =
-  | 'speed' | 'level' | 'hints' | 'size' | 'threats' | 'blink' | 'side' | 'select'
+  | 'speed' | 'level' | 'hints' | 'size' | 'threats' | 'blink' | 'side' | 'select' | 'color'
   | 'recal' | 'tune' | 'undo' | 'new' | 'level-up' | 'slower' | 'bigger' | 'resume' | 'retry-bot';
 
 export interface Tile {
@@ -72,7 +73,7 @@ export class TileFlow {
   /** сколько плиток с вариантами на экране: 6 (2×3), 4 (2×2) или 1 */
   perPage = PER_PAGE;
   /** подписи настроек на паузе */
-  labels: MenuLabels = { speed: '', level: '', hints: '', size: '', threats: '', blink: '', side: '', select: '' };
+  labels: MenuLabels = { speed: '', level: '', hints: '', size: '', threats: '', blink: '', side: '', select: '', color: '' };
   menu: Menu = 'main';
   breakOffer: BreakOffer | null = null;
   /** после партии: предложить бота сильнее */
@@ -100,6 +101,8 @@ export class TileFlow {
   likely: { from: string; to: string; promotion?: string }[] = [];
   /** игрок выбрал «Другой ход» — вероятные ходы не показываем до следующего хода */
   skipLikely = false;
+  /** показывать ли лучшие ходы плитками (по просьбе игрока — нет: только порядок фигур и полей) */
+  showLikelyTiles = false;
   /** бот не ответил — показать «Повторить» */
   botFailed = false;
   /** какие шаги были пропущены, потому что вариант был один — чтобы «Назад» вёл куда надо */
@@ -214,7 +217,7 @@ export class TileFlow {
 
   /** Показываем ли сейчас вероятные ходы (шаг 1 крупного режима). */
   get showingLikely(): boolean {
-    return this.big && this.ctl.phase === 'piece' && this.step === 'type' && this.likelyLegal().length > 0;
+    return this.showLikelyTiles && this.big && this.ctl.phase === 'piece' && this.step === 'type' && this.likelyLegal().length > 0;
   }
 
   /** «Пауза» и «Назад» — полосками вдоль верхнего и нижнего края экрана (режим слежения). */
@@ -245,7 +248,7 @@ export class TileFlow {
     return {
       id: `likely:${i}`,
       label: `${NAME[t]} ${m.from} → ${m.to}`,
-      sub: cap ? `берёт: ${NAME[cap.type].toLowerCase()}` : i === 0 ? 'вероятный ход' : '',
+      sub: cap ? `берёт: ${NAME[cap.type].toLowerCase()}` : '',
       glyph: t,
       squares: [m.from, m.to],
       arrow: { from: m.from, to: m.to },
@@ -309,6 +312,7 @@ export class TileFlow {
     if (ph === 'paused') return this.menuOptions();
     if (ph === 'over') {
       const out: Tile[] = [{ id: 'new', label: 'Новая партия', squares: [], primary: true }];
+      out.push({ id: 'color', label: 'Играть за', sub: this.labels.color, squares: [] });
       if (this.offerLevelUp) out.push({ id: 'level-up', label: 'Бот сильнее', sub: 'и новая партия', squares: [] });
       if (this.ctl.game.history().length) out.push({ id: 'undo', label: 'Вернуть ход', sub: 'продолжить партию', squares: [] });
       return out;
@@ -378,8 +382,9 @@ export class TileFlow {
     }
     const L = this.labels;
     const out: Tile[] = [];
-    if (this.ctl.game.history().length) out.push({ id: 'undo', label: 'Вернуть ход', sub: 'свой и ответ чёрных', squares: [] });
+    if (this.ctl.game.history().length) out.push({ id: 'undo', label: 'Вернуть ход', sub: 'свой и ответ соперника', squares: [] });
     out.push(
+      { id: 'color', label: 'Играть за', sub: L.color, squares: [] },
       { id: 'select', label: 'Как выбирать', sub: L.select, squares: [] },
       { id: 'level', label: 'Сила бота', sub: L.level, squares: [] },
       { id: 'hints', label: 'Подсказки', sub: L.hints, squares: [] },
@@ -431,17 +436,18 @@ export class TileFlow {
         reserved: this.edges ? [] : [{ ...back, sub: 'другой ход' }, pause],
       };
     }
-    if (ph === 'bot') return { items: this.botFailed ? [{ id: 'retry-bot', label: 'Повторить', sub: 'ответ чёрных', squares: [], primary: true }] : [], reserved: this.botFailed && !this.edges ? [pause] : [] };
+    if (ph === 'bot') return { items: this.botFailed ? [{ id: 'retry-bot', label: 'Повторить', sub: 'ответ соперника', squares: [], primary: true }] : [], reserved: this.botFailed && !this.edges ? [pause] : [] };
     if (ph === 'paused' && this.menu === 'main') return { items: this.menuOptions(), reserved: [{ id: 'resume', label: 'Продолжить', squares: [], primary: true }] };
     if (ph === 'paused' || ph === 'over' || ph === 'promo') return { items: this.options(), reserved: [] };
     if (ph !== 'piece') return { items: [], reserved: [] };
-    const undo: Tile = { id: 'undo', label: 'Вернуть ход', sub: 'свой и ответ чёрных', squares: [] };
+    const undo: Tile = { id: 'undo', label: 'Вернуть ход', sub: 'свой и ответ соперника', squares: [] };
     const canUndo = this.ctl.game.history().length >= 2;
     if (this.step === 'type') {
       // на доске — четверти; справа — лучшие ходы одним выбором и «Вернуть ход»
       const reserved = [...(canUndo ? [undo] : []), ...(this.edges ? [] : [pause])];
       const cap = Math.max(0, (this.perPage === 1 ? 2 : this.edges ? 2 : 4) - reserved.length);
-      return { items: this.likelyLegal().slice(0, cap).map((m, i) => this.likelyTile(m, i)), reserved };
+      // ходы не советуем: справа только «Вернуть ход» (и «Пауза» без полос у краёв)
+      return { items: this.showLikelyTiles ? this.likelyLegal().slice(0, cap).map((m, i) => this.likelyTile(m, i)) : [], reserved };
     }
     const canBack = !(this.skipped.type && (this.step === 'piece' || this.skipped.piece));
     if (this.edges) return { items: this.options(), reserved: [] };
@@ -474,7 +480,7 @@ export class TileFlow {
     if (ph === 'bot') {
       return this.botFailed
         ? {
-            options: [{ id: 'retry-bot', label: 'Повторить', sub: 'ответ чёрных', squares: [], primary: true }],
+            options: [{ id: 'retry-bot', label: 'Повторить', sub: 'ответ соперника', squares: [], primary: true }],
             nav: [{ id: 'pause', label: 'Пауза', sub: 'настройки', squares: [] }],
           }
         : { options: [], nav: [] };
@@ -510,6 +516,7 @@ export class TileFlow {
       case 'blink':
       case 'side':
       case 'select':
+      case 'color':
       case 'slower':
       case 'bigger':
       case 'recal':

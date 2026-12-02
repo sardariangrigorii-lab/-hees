@@ -331,6 +331,7 @@ describe('вероятные ходы и «Вернуть ход» на виду
     m.flow.big = true;
     m.flow.perPage = 4;
     m.flow.edges = edges;
+    m.flow.showLikelyTiles = true;
     return m;
   };
   it('на доске четверти, справа 2 лучших хода; выбор хода — сразу подтверждение на весь блок', () => {

@@ -39,6 +39,10 @@ export interface PursuitOpts {
       (подбирается на калибровке под глаза игрока) */
   edgeMin: number;
   edgeFlat: number;
+  /** сколько держать слежение за полосой у края (отсчёт «1, 2, 3») */
+  edgeHoldMs: number;
+  /** скачок взгляда между кадрами больше этого — перевод глаз, окно начинается заново */
+  jumpPx: number;
 }
 
 export const PURSUIT_DEFAULTS: PursuitOpts = {
@@ -50,7 +54,9 @@ export const PURSUIT_DEFAULTS: PursuitOpts = {
   minStdPx: 15,
   freezeMs: 1000,
   edgeMin: 0.8,
-  edgeFlat: 1,
+  edgeFlat: 0.6,
+  edgeHoldMs: 3000,
+  jumpPx: 150,
 };
 
 /** Сдвиги по времени (взгляд сглажен и запаздывает): берём лучший. */
@@ -173,11 +179,15 @@ export class PursuitSelector {
     this.reset();
   }
 
+  private holdFor(id: string): number {
+    return this.targets.find((x) => x.id === id)?.strict ? this.opts.edgeHoldMs : this.opts.holdMs;
+  }
+  private lastOkT = 0;
+
   /** Насколько набрано удержание лидера, 0..1. */
   progress(id: string, t: number): number {
     if (this.leader !== id) return 0;
-    const strict = this.targets.find((x) => x.id === id)?.strict;
-    return Math.min(1, (t - this.leaderSince) / (this.opts.holdMs * (strict ? 1.6 : 1)));
+    return Math.min(1, (t - this.leaderSince) / this.holdFor(id));
   }
 
   /** Цель, на которую больше всего похоже движение взгляда (даже ниже порога), и её оценка. */
@@ -201,7 +211,26 @@ export class PursuitSelector {
       this.reset();
       return null;
     }
+    // резкий скачок взгляда (перевод глаз на другую цель) — начинаем окно заново,
+    // иначе сам перевод похож на движение какой-нибудь рамки
+    // (сравниваем средние трёх последних и трёх предыдущих кадров — дрожание взгляда так не считается скачком)
     this.buf.push({ t, x: point.x, y: point.y });
+    const n = this.buf.length;
+    if (n >= 6) {
+      const m = (a: number, b: number) => {
+        let x = 0, y = 0;
+        for (let i = a; i < b; i++) {
+          x += this.buf[i].x;
+          y += this.buf[i].y;
+        }
+        return { x: x / (b - a), y: y / (b - a) };
+      };
+      const p1 = m(n - 6, n - 3), p2 = m(n - 3, n);
+      if (Math.hypot(p2.x - p1.x, p2.y - p1.y) > this.opts.jumpPx) {
+        this.buf = this.buf.slice(-3);
+        if (this.leader && t - this.lastOkT >= 500) this.leader = null;
+      }
+    }
     while (this.buf.length && this.buf[0].t < t - this.opts.windowMs) this.buf.shift();
     if (!this.targets.length || this.buf.length < 15 || t - this.buf[0].t < this.opts.windowMs * 0.8) {
       this.scores.clear();
@@ -245,6 +274,12 @@ export class PursuitSelector {
         const ry = pearson(gy, dy);
         const ax = tg.shape === 'rect' ? (tg.hw ?? tg.r) : tg.r, ay = tg.shape === 'rect' ? (tg.hh ?? tg.r) : tg.r;
         const sc = Math.min(rx, ry) < 0.5 ? Math.min(rx, ry) : (rx * ax + ry * ay) / (ax + ay);
+        // круг: взгляд должен ходить и по горизонтали, и по вертикали (не путать с полосой у края)
+        const round = (tg.shape ?? 'circle') === 'circle' ? Math.min(sx, sy) / Math.max(1, Math.max(sx, sy)) : 1;
+        if (round < 0.4) {
+          best = Math.max(best, Math.min(sc, 0.3));
+          continue;
+        }
         best = Math.max(best, sc);
       }
       this.scores.set(tg.id, still ? 0 : best);
@@ -255,15 +290,19 @@ export class PursuitSelector {
     const strict = !!topT?.strict;
     const ok = !still && top[1] > (strict ? this.opts.edgeMin : this.opts.minScore) && top[1] - (second?.[1] ?? -1) > this.opts.margin;
     if (!ok) {
+      // короткий провал (поворот света, моргание) не сбрасывает набранное удержание
+      if (this.leader && t - this.lastOkT < 500) return null;
       this.leader = null;
       return null;
     }
+    this.lastOkT = t;
     if (this.leader !== top[0]) {
       this.leader = top[0];
       this.leaderSince = t;
       return null;
     }
-    if (t - this.leaderSince >= this.opts.holdMs * (strict ? 1.6 : 1)) {
+    void strict;
+    if (t - this.leaderSince >= this.holdFor(top[0])) {
       const id = top[0];
       this.lastPick = { id, score: top[1] };
       this.freeze(t);

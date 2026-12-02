@@ -169,12 +169,21 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   await lookAt(page, '#tile-pause', 2900);
   check((await phase(page)) === 'paused', 'пауза открывает настройки');
   await page.screenshot({ path: out + 'pause.png' });
+  for (let i = 0; i < 4 && !(await page.isVisible('#tile-size')); i++) {
+    await page.mouse.move(300, 400, { steps: 3 });
+    await page.waitForTimeout(450);
+    await lookAt(page, '#tile-more', 2900);
+  }
   await lookAt(page, '#tile-size', 2900);
   check(await page.evaluate(() => JSON.parse(localStorage.getItem('chess-gaze-profile')).size) === 4, 'плитка «Плитки» делает их крупнее (4 на экране)');
   await page.mouse.move(300, 400, { steps: 3 });
   await page.waitForTimeout(450);
   // крупные плитки: настройки паузы листаются по две
-  for (let i = 0; i < 8 && !(await page.isVisible('#tile-undo')); i++) await lookAt(page, '#tile-more', 2900);
+  for (let i = 0; i < 8 && !(await page.isVisible('#tile-undo')); i++) {
+    await page.mouse.move(300, 400, { steps: 3 });
+    await page.waitForTimeout(450);
+    await lookAt(page, '#tile-more', 2900);
+  }
   await lookAt(page, '#tile-undo', 2900);
   check(await page.evaluate(() => window.__game.game.history().length) === 0 && (await phase(page)) === 'piece', '«Вернуть ход» снимает свой ход и ответ');
   check(await page.locator('.tiles-grid[data-size="4"]').count() === 1 && (await page.locator('.tile').count()) <= 4, 'крупные плитки: не больше 4 на экране');
@@ -319,10 +328,10 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
     localStorage.setItem('chess-gaze-profile', JSON.stringify({ size: 4, sizeManual: true }));
   });
   await page.goto(base + '?mouse=1&dwell=600');
-  await page.waitForSelector('#tile-likely-0');
   await page.waitForSelector('#sector-3');
   const bigBoard = (await page.locator('.viewport').boundingBox()).width;
-  check((await page.locator('.sector').count()) === 2 && (await page.isVisible('#tile-pause')) && (await page.locator('.tile').count()) <= 4, 'шаг 1: две нижние четверти доски, справа лучшие ходы и «Пауза»');
+  check((await page.locator('.sector').count()) === 2 && (await page.isVisible('#tile-pause')) && (await page.locator('.tile').count()) === 1, 'шаг 1: две нижние четверти доски и «Пауза», без советов');
+  check(/^8 фигур/.test(await page.locator('#sector-3 .sector-label').innerText()), `в четверти написано верное число фигур: «${await page.locator('#sector-3 .sector-label').innerText()}»`);
   await page.screenshot({ path: out + 'big-sectors.png' });
   await lookAt(page, '#sector-3', 2900);
   await page.waitForSelector('#tile-back');
@@ -348,23 +357,22 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   check(await page.evaluate(() => window.__game.game.get('f3')?.type === 'n'), 'ход Кf3 подтверждён');
   await page.waitForFunction(() => window.__game.phase === 'piece', null, { timeout: 15000 });
   await page.waitForSelector('#tile-undo');
-  check(await page.isVisible('#tile-likely-0'), 'после ответа чёрных — вероятные ходы и «Вернуть ход» на виду');
+  check(await page.isVisible('#tile-undo'), 'после ответа чёрных — «Вернуть ход» на виду');
   check(errors.length === 0, `нет ошибок на странице ${errors.join('; ')}`);
   await page.close();
 }
 
 // 2л. «Следить за светом»: мышь со сдвигом в 170 px следует за полоской — выбор всё равно верный
 {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 820 } });
+  const page = await browser.newPage({ viewport: { width: 1414, height: 787 } });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.addInitScript(() => localStorage.clear());
   await page.goto(base + '?mouse=1&noise=20');
-  await page.waitForSelector('#tile-likely-0 .pdot');
   await page.waitForSelector('#sector-3 .pdot');
   // следить за полоской цели со сдвигом (как сдвинутая калибровка); true — цель пропала (выбор сделан)
   // true — выбрана именно эта цель (по записи выборов), иначе false
-  const follow = async (sel, ms = 8000, off = { x: -140, y: -90 }) => {
+  const follow = async (sel, ms = 11000, off = { x: -140, y: -90 }) => {
     const id = await page.evaluate((s) => {
       const e = document.querySelector(s);
       return e.id.startsWith('edge-') ? e.id.slice(5) : e.id.startsWith('sector-') ? 'sector:' + e.id.slice(7) : e.id.replace(/^tile-/, '').replace('-', ':');
@@ -385,9 +393,10 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
     return false;
   };
   const settle = () => page.waitForTimeout(1300);
+  void settle;
   const st = () => page.evaluate(() => ({ ph: window.__game.phase, step: window.__flow.step, h: window.__game.game.history().length }));
-  check((await page.locator('.pdot').count()) === 5 && (await page.isVisible('#edge-pause')) && !(await page.isVisible('#edge-back')),
-    'на каждой цели свой свет: 2 четверти, 2 лучших хода, «Пауза» вдоль верхнего края');
+  check((await page.locator('.pdot').count()) === 3 && (await page.isVisible('#edge-pause')) && !(await page.isVisible('#edge-back')),
+    'на каждой цели свой огонёк: 2 четверти и «Пауза» вдоль верхнего края');
   await page.mouse.move(300, 600, { steps: 3 });
   await page.waitForTimeout(3500);
   check((await st()).step === 'type', 'неподвижный взгляд ничего не выбирает');
@@ -396,7 +405,26 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   await page.waitForSelector('#edge-back .pdot');
   await settle();
   check((await st()).step === 'piece', 'показаны фигуры четверти');
-  check(await follow('#edge-back', 9000, { x: 0, y: -15 }), 'свет вдоль нижнего края — «Назад»');
+  // свет «Назад» проходит от края до края экрана
+  const xs = [];
+  for (let k = 0; k < 40; k++) {
+    const b = await page.locator('#edge-back .pdot').boundingBox();
+    xs.push(b.x + b.width / 2);
+    await page.waitForTimeout(150);
+  }
+  const ew = (await page.locator('#edge-back').boundingBox()).width;
+  check(ew === 1414, `полоса «Назад» во всю ширину экрана (${ew} px)`);
+  const speed = xs.slice(1).reduce((a, x, k) => a + Math.abs(x - xs[k]), 0) / 5.85;
+  check(speed > 60 && speed < 140, `свет идёт спокойно: ${Math.round(speed)} px/с`);
+  let sawCount = false;
+  page.on('console', () => {});
+  const watch = setInterval(async () => {
+    const t = await page.locator('#edge-back .edge-label').innerText().catch(() => '');
+    if (/Не отводите взгляд/.test(t)) sawCount = true;
+  }, 200);
+  check(await follow('#edge-back', 16000, { x: 0, y: -15 }), 'свет вдоль нижнего края — «Назад» без подтверждения');
+  clearInterval(watch);
+  check(sawCount, 'пока следите — «Не отводите взгляд… 1, 2, 3»');
   await settle();
   check((await st()).step === 'type', '«Назад» вернул к четвертям');
   check(await follow('#sector-3'), 'снова четверть');
@@ -414,11 +442,62 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   check(true, 'ход сделан слежением со сдвигом взгляда 170 px, чёрные ответили');
   check(await page.evaluate(() => (window.__session.pursuit ?? []).some((x) => x.pick === 'confirm')), 'оценки целей записаны в данные для Claude');
   await page.waitForSelector('#tile-undo .pdot', { timeout: 20000 });
-  check(await page.isVisible('#tile-likely-0'), 'после ответа: лучший ход и «Вернуть ход» на виду');
+  check(await page.locator('.piece.ghost').count() <= 1, 'ход соперника — фигура едет плавно');
   await settle();
-  check(await follow('#edge-pause', 9000, { x: 0, y: 15 }), 'свет вдоль верхнего края — «Пауза»');
+  check(await follow('#edge-pause', 16000, { x: 0, y: 15 }), 'свет вдоль верхнего края — «Пауза»');
   await settle();
   check((await st()).ph === 'paused', 'пауза открылась');
+  check(errors.length === 0, `нет ошибок на странице ${errors.join('; ')}`);
+  await page.close();
+}
+
+// 2м. Настройка слежения на настоящих местах кнопок: свет по очереди вдоль краёв, четвертей и плиток
+{
+  const page = await browser.newPage({ viewport: { width: 1414, height: 787 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.addInitScript(() => localStorage.clear());
+  await page.goto(base + '?mouse=1&noise=20&test=follow');
+  await page.waitForSelector('.follow-trial .pdot');
+  await page.screenshot({ path: out + 'follow-trial.png' });
+  const t0 = Date.now();
+  while (!(await page.evaluate(() => window.__followDone)) && Date.now() - t0 < 90000) {
+    const b = await page.locator('.follow-trial .pdot').boundingBox().catch(() => null);
+    if (b) await page.mouse.move(b.x + b.width / 2 - 120, b.y + b.height / 2 + (b.y < 100 ? 20 : b.y > 700 ? -20 : 70));
+    await page.waitForTimeout(25);
+  }
+  const res = await page.evaluate(() => window.__session.followTrial);
+  const prof = await page.evaluate(() => JSON.parse(localStorage.getItem('chess-gaze-profile')));
+  const ids = Object.keys(res ?? {});
+  check(ids.length === 10, `настройка прошла по 10 целям (${ids.join(', ')})`);
+  check(ids.every((k) => res[k].own > 0.8 && res[k].own - res[k].other > 0.25), 'каждая цель узнаётся среди остальных: ' + ids.map((k) => `${k} ${res[k].own.toFixed(2)}/${res[k].other.toFixed(2)}`).join(', '));
+  check(prof.edgeTuned && prof.edgeMin >= 0.6 && prof.purMin >= 0.6, `пороги подобраны: края ${prof.edgeMin}, плитки ${prof.purMin}`);
+  check(errors.length === 0, `нет ошибок на странице ${errors.join('; ')}`);
+  await page.close();
+}
+
+// 2н. Игра за чёрных: доска перевёрнута, первыми ходят белые (бот), ход едет плавно
+{
+  const page = await browser.newPage({ viewport: { width: 1414, height: 787 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.addInitScript(() => localStorage.clear());
+  await page.goto(base + '?mouse=1&dwell=600');
+  await page.waitForSelector('#tile-pause');
+  await page.click('#tile-pause');
+  for (let i = 0; i < 8 && !(await page.isVisible('#tile-color')); i++) await page.click('#tile-more');
+  await page.click('#tile-color');
+  let ghost = false;
+  const t0 = Date.now();
+  while (Date.now() - t0 < 15000) {
+    if (await page.locator('.piece.ghost').count()) ghost = true;
+    if (ghost && await page.evaluate(() => window.__game.player === 'b' && window.__game.game.history().length === 1 && window.__game.phase === 'piece')) break;
+    await page.waitForTimeout(50);
+  }
+  check(await page.evaluate(() => window.__game.player === 'b' && window.__game.game.history().length === 1), 'за чёрных: белые (бот) сходили первыми');
+  check(await page.evaluate(() => document.querySelector('.board .sq').id === 'sq-h1'), 'доска перевёрнута: чёрные внизу');
+  check(ghost, 'ход белых — фигура плавно едет по доске');
+  await page.screenshot({ path: out + 'black.png' });
   check(errors.length === 0, `нет ошибок на странице ${errors.join('; ')}`);
   await page.close();
 }

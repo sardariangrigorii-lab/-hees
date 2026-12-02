@@ -242,8 +242,24 @@ textarea.report-text { display: block; width: min(90vw, 640px); height: 90px; ma
 .edge-bottom { bottom: 0; }
 .edge-label { font-size: 15px; color: #8d96a5; pointer-events: none; }
 .edge.following { background: rgba(110, 200, 140, .3); }
+.edge.counting { background: #2e8b57; height: 56px; }
+.edge.counting .edge-label { color: #fff; font-size: 24px; font-weight: 700; }
+.edge.counting .pdot { opacity: 1; background: #fff; }
 .edge.picked { background: #155a35; }
 .edge.dwelling::after { display: none; }
 .tile.following, .sector.following { background: rgba(110, 200, 140, .35); box-shadow: inset 0 0 0 4px rgba(140, 220, 160, .9); }
 .tile.primary.following { background: #3c9a68; }
 .tile.picked, .sector.picked { background: #155a35 !important; box-shadow: inset 0 0 0 6px #0d3d23; }
+
+/* настройка слежения на настоящих местах кнопок */
+.follow-trial { position: fixed; inset: 0; z-index: 20; background: var(--bg, #14171d); }
+.follow-trial .dim { opacity: .25; }
+.follow-trial .sector.trial { border: 3px solid rgba(255, 255, 255, .4); background: rgba(255, 255, 255, .04); }
+.follow-trial .tile.trial { background: #2a303b; border-radius: 16px; }
+.follow-trial .pdot { opacity: 1; background: rgba(255, 255, 255, .75); }
+.follow-note { font-size: clamp(22px, 3vh, 32px); font-weight: 700; color: #fff; display: flex; align-items: center; }
+/* огонёк в центре цели: маленький, бледный, медленный */
+.pdot.round { width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; background: rgba(255, 255, 255, .5);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .25), 0 0 8px rgba(255, 255, 255, .25); }
+/* плавное движение сделанного хода */
+.piece.ghost { position: absolute; display: flex; align-items: center; justify-content: center; z-index: 6; will-change: transform; }

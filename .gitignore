@@ -1,3 +1,4 @@
 node_modules/
-__pycache__/
-*.log
+dist/
+public/mediapipe/
+e2e/out/

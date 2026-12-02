@@ -9,7 +9,7 @@ import { percentile } from './gaze/regression';
 import { Tracker } from './gaze/tracker';
 import { SyntheticTracker } from './gaze/synthetic';
 import { FILES, GameController } from './game/controller';
-import { issueUrl, issuePaste } from './report';
+import { reportText } from './report';
 import { NAME, TileFlow, type Tile } from './game/tiles';
 import { addGame, HINTS_LABEL, LEVEL_LABEL, loadHistory, loadProfile, removeLastGame, saveProfile, SIZE_LABEL, SPEEDS, summary, winStreak } from './profile';
 import { biggerSize, chooseTileSize, headCanMove, tileBox, tilesGeometry } from './game/layout';
@@ -529,50 +529,43 @@ const sessionData: Record<string, unknown> = {
 (window as any).__session = sessionData;
 
 /** Кнопка для помощника: сохраняет записи калибровки и проверки в файл, чтобы разобрать их отдельно. */
-/** Кнопка «Отправить данные»: открывает на GitHub готовую заявку с данными, остаётся нажать Submit. */
+/** Кнопка «Скопировать данные для Claude»: без логина и сервера — данные копируются,
+ *  игрок вставляет их в чат с Claude. Если буфер обмена недоступен, текст показывается для ручного копирования. */
 function sendButton(): HTMLElement {
-  const b = el('button', 'help send', 'Отправить данные Claude');
+  const box = el('span');
+  const b = el('button', 'help send', 'Скопировать данные для Claude');
+  box.append(b);
   b.onclick = async (e) => {
     e.stopPropagation();
-    // окно открываем сразу по нажатию, иначе браузер его заблокирует
-    const w = window.open('about:blank', '_blank');
+    const L = gameLayout();
+    const text = await reportText({
+      screen: { w: innerWidth, h: innerHeight, dpr: devicePixelRatio },
+      camera: tracker ? { w: tracker.video.videoWidth, h: tracker.video.videoHeight } : null,
+      cell: L.cell,
+      calibration: (sessionData.calibration as PointRecording[]) ?? [],
+      validation: (sessionData.validation as PointRecording[]) ?? [],
+      validationMedians: (sessionData.validationMedians as number[]) ?? [],
+      selection: sessionData.selection ?? null,
+      accuracy: sessionData.accuracy ?? null,
+      calibLog: calibLog,
+      userAgent: navigator.userAgent,
+    });
     try {
-      const L = gameLayout();
-      const input = {
-        screen: { w: innerWidth, h: innerHeight, dpr: devicePixelRatio },
-        camera: tracker ? { w: tracker.video.videoWidth, h: tracker.video.videoHeight } : null,
-        cell: L.cell,
-        calibration: (sessionData.calibration as PointRecording[]) ?? [],
-        validation: (sessionData.validation as PointRecording[]) ?? [],
-        validationMedians: (sessionData.validationMedians as number[]) ?? [],
-        selection: sessionData.selection ?? null,
-        accuracy: sessionData.accuracy ?? null,
-        calibLog: calibLog,
-        userAgent: navigator.userAgent,
-      };
-      let url: string;
-      let pasted = false;
-      try {
-        url = await issueUrl(input);
-      } catch {
-        // Too much for a link: copy the data and open an empty issue to paste into.
-        const paste = await issuePaste(input);
-        await navigator.clipboard.writeText(paste.body);
-        url = paste.url;
-        pasted = true;
-      }
-      if (w) w.location.href = url;
-      else location.href = url;
-      b.textContent = pasted
-        ? 'Данные скопированы — на GitHub вставьте их (Cmd+V) в поле и нажмите Submit'
-        : 'Открыто на GitHub — нажмите там Submit';
-    } catch (err) {
-      w?.close();
-      b.textContent = 'Не получилось, скачайте файл';
-      console.error(err);
+      await navigator.clipboard.writeText(text);
+      b.textContent = 'Скопировано — вставьте в чат с Claude (Cmd+V или Ctrl+V)';
+    } catch {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.readOnly = true;
+      area.className = 'report-text';
+      area.onclick = (ev) => ev.stopPropagation();
+      box.append(area);
+      area.focus();
+      area.select();
+      b.textContent = 'Скопируйте выделенный текст (Cmd+C) и вставьте в чат с Claude';
     }
   };
-  return b;
+  return box;
 }
 
 function downloadButton(): HTMLElement {

@@ -95,3 +95,10 @@ export async function issuePaste(r: ReportInput): Promise<{ url: string; body: s
   const body = issueBody(await gzipBase64(JSON.stringify(compact(r, 16))));
   return { url: newIssueUrl(issueTitle()), body };
 }
+
+/** Текст для вставки в чат с Claude: все данные, без ограничения длины ссылки. */
+export async function reportText(r: ReportInput): Promise<string> {
+  const data = await gzipBase64(JSON.stringify(compact(r, 16)));
+  return 'Данные калибровки «Шахматы взглядом» (только числа признаков глаз, без видео):\n' +
+    '```gaze-data\n' + data + '\n```\n';
+}

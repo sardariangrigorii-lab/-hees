@@ -350,7 +350,7 @@ describe('вероятные ходы и «Вернуть ход» на виду
     expect(flow.from).toBe('g1');
     expect(ids(flow)).toContain('move:f3');
   });
-  it('при слежении: «Ходить» включает четверти, потом по одной фигуре, «Ещё» и «Назад» — плитки', () => {
+  it('при слежении: «Ходить» включает четверти, потом фигуры делятся пополам, большой «Назад»', () => {
     const { flow } = mk();
     flow.edges = false;
     flow.twoPer = true;
@@ -360,14 +360,21 @@ describe('вероятные ходы и «Вернуть ход» на виду
     expect(ids(flow)).toContain('go');
     flow.activate('go');
     expect(flow.awaitGo).toBe(false);
-    flow.activate('sector:3'); // правый нижний угол белых: 6–8 фигур
-    const pieces = () => ids(flow).filter((x) => x.startsWith('piece:'));
-    expect(pieces().length).toBe(1);
-    expect(ids(flow)).toContain('more');
-    expect(ids(flow)).toContain('back');
-    const first = pieces();
-    flow.activate('more');
-    expect(pieces()).not.toEqual(first);
+    flow.activate('sector:3'); // правый нижний угол белых: 5 фигур могут ходить
+    // деление пополам: 2 группы и большой «Назад»
+    expect(ids(flow)).toEqual(['grp:0', 'grp:1', 'back']);
+    const g0 = flow.groups[0].squares.length, g1 = flow.groups[1].squares.length;
+    expect(g0 + g1).toBe(5);
+    expect(g0).toBeGreaterThanOrEqual(g1);
+    flow.activate('grp:0');
+    let guard = 0;
+    while (ids(flow).includes('grp:0') && guard++ < 4) flow.activate('grp:0');
+    const pieces = ids(flow).filter((x) => x.startsWith('piece:'));
+    expect(pieces.length).toBeGreaterThanOrEqual(1);
+    expect(pieces.length).toBeLessThanOrEqual(2);
+    // «Назад» — на шаг деления назад, потом к четвертям
+    flow.activate('back');
+    expect(ids(flow)).toContain('grp:0');
   });
   it('в четверти первой идёт фигура с лучшим ходом, и её лучший ход — первым', () => {
     const { flow } = mk();

@@ -1542,8 +1542,12 @@ function showTilesGame() {
     const show = new Set(focus?.squares ?? []);
     const chosen = new Set<string>([flow.from ?? '', ctl.selected ?? '', ctl.dest ?? ''].filter(Boolean));
     const danger = new Set(threats().map((t) => t.square));
+    // деление пополам: клетки первой группы синие, второй — оранжевые
+    const grp = flow.groups.map((x) => new Set(x.squares));
     for (const [name, sq] of squares) {
       setPiece(sq, g.get(name as any), S / 8);
+      sq.classList.toggle('grp0', !!grp[0]?.has(name));
+      sq.classList.toggle('grp1', !!grp[1]?.has(name));
       sq.classList.toggle('sel', chosen.has(name));
       sq.classList.toggle('peek', show.has(name));
       sq.classList.toggle('last', !!ctl.lastMove && (ctl.lastMove.from === name || ctl.lastMove.to === name));
@@ -1595,7 +1599,7 @@ function showTilesGame() {
   const GL: Record<string, string> = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
   function tileEl(t: Tile, cls: string) {
     // настоящая кнопка: помощник или игрок с переключателем выбирает её клавишами Tab и Enter/пробел
-    const e = el('button', `tile ${cls} ${t.primary ? 'primary' : ''} ${t.wide ? 'wide' : ''}`);
+    const e = el('button', `tile ${cls} ${t.primary ? 'primary' : ''} ${t.wide ? 'wide' : ''} ${t.group !== undefined ? `grp grp${t.group}` : ''}`);
     e.type = 'button';
     e.id = `tile-${t.id.replace(':', '-')}`;
     if (t.glyph) e.append(el('div', 'tile-glyph', GL[t.glyph] + '︎'));
@@ -1633,8 +1637,9 @@ function showTilesGame() {
       }
       else if (flow.step === 'piece') {
         const fem = flow.type === 'p' || flow.type === 'r';
-        step = `Шаг 2. ${fem ? 'Какая' : 'Какой'} ${flow.type ? NAME[flow.type].toLowerCase() : ''}? ${fem ? 'Она' : 'Он'} подсветится на доске.`;
+        step = flow.type ? `Шаг 2. ${fem ? 'Какая' : 'Какой'} ${NAME[flow.type].toLowerCase()}? ${fem ? 'Она' : 'Он'} подсветится на доске.` : 'Какой ход?';
       }
+      if (flow.groups.length) step = 'Синие или оранжевые? Следите за нужным блоком.';
       else step = `Шаг 3. Куда пойдёт ${pieceName(flow.from)}?`;
       if (flow.suggest && flow.showStar && flow.step === 'type') help = 'Плитка со звёздочкой — совет. Можно выбрать любую другую. ' + help;
     } else if (ph === 'promo') step = 'Во что превратить пешку?';

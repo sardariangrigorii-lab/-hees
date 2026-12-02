@@ -87,14 +87,14 @@ async function makeMove(label) {
   await page.waitForTimeout(1300);
   let s = await st();
   // фигура (может быть «Ещё»)
-  const tid = await page.evaluate(() => document.querySelector('.tiles-grid .tile[id^="tile-piece"], .tiles-grid .tile[id^="tile-move"]')?.id);
+  const tid = await page.evaluate(() => document.querySelector('.tiles-grid .tile[id^="tile-grp"], .tiles-grid .tile[id^="tile-piece"], .tiles-grid .tile[id^="tile-move"]')?.id);
   const p2 = await followSel('#' + tid);
   check(!!p2 && p2 !== 'back', `${label}: плитка ${tid} (${p2})`);
-  for (let k = 0; k < 3; k++) {
+  for (let k = 0; k < 8; k++) {
     await page.waitForTimeout(1300);
     s = await st();
     if (s.ph === 'confirm') break;
-    const id = await page.evaluate(() => document.querySelector('.tiles-grid .tile[id^="tile-move"], .tiles-grid .tile[id^="tile-piece"], .tiles-grid .tile[id^="tile-sector"]')?.id);
+    const id = await page.evaluate(() => document.querySelector('.tiles-grid .tile[id^="tile-grp"], .tiles-grid .tile[id^="tile-move"], .tiles-grid .tile[id^="tile-piece"], .tiles-grid .tile[id^="tile-sector"]')?.id);
     if (!id) break;
     await followSel('#' + id);
   }
@@ -129,8 +129,19 @@ const sid = await page.evaluate(() => document.querySelector('.sector .pdot').pa
 await followSel('#' + sid);
 await page.waitForTimeout(1300);
 const pages = await page.evaluate(() => window.__flow.pages());
-check((await page.locator('.tiles-grid .tile[id^="tile-piece"], .tiles-grid .tile[id^="tile-move"]').count()) === 1, `по одной фигуре на экране (страниц ${pages})`);
-if (pages > 1) { const pg = await page.evaluate(() => window.__flow.page); check((await followSel('#tile-more')) === 'more', '«Ещё» листает'); await page.waitForTimeout(1300); check((await page.evaluate(() => window.__flow.page)) !== pg, 'показаны другие фигуры'); }
+void pages;
+const choices = await page.locator('.tiles-grid .tile:not(#tile-back)').count();
+check(choices <= 2, `на экране не больше 2 вариантов (${choices}) и большой «Назад»`);
+if (await page.locator('#tile-grp-0').count()) {
+  const colored = await page.evaluate(() => [document.querySelectorAll('.sq.grp0').length, document.querySelectorAll('.sq.grp1').length]);
+  check(colored[0] > 0 && colored[1] > 0, `группы видны на доске цветом (${colored})`);
+  await page.screenshot({ path: out + 'j-halves.png' });
+  check((await followSel('#tile-grp-0')) === 'grp:0', 'выбор половины');
+  await page.waitForTimeout(1300);
+  check((await followSel('#tile-back')) === 'back', '«Назад» — на шаг деления назад');
+  await page.waitForTimeout(1300);
+  check(await page.locator('#tile-grp-0').count() > 0, 'снова 2 половины');
+}
 check((await followSel('#tile-back')) === 'back', '«Назад» сработал');
 await page.waitForTimeout(1300);
 check((await st()).step === 'type', '«Назад» вернул к четвертям');

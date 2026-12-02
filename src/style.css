@@ -316,3 +316,13 @@ body.light .edge-label { color: #444b57; }
 body.light .edge.counting .edge-label, body.light .edge.picked .edge-label { color: #fff; }
 .follow-trial .done-trial { opacity: .12; }
 .trial-ok { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 40px; font-weight: 800; color: #fff; pointer-events: none; }
+
+/* деление пополам: группа 1 — синяя, группа 2 — оранжевая, и на доске, и на плитке */
+.sq.grp0 { box-shadow: inset 0 0 0 5px #2f6fd6; background-image: linear-gradient(rgba(47, 111, 214, .38), rgba(47, 111, 214, .38)); }
+.sq.grp1 { box-shadow: inset 0 0 0 5px #e07b16; background-image: linear-gradient(rgba(224, 123, 22, .38), rgba(224, 123, 22, .38)); }
+.tile.grp0 { background: #d6e3fa !important; box-shadow: inset 0 0 0 6px #2f6fd6; }
+.tile.grp1 { background: #fbe2c8 !important; box-shadow: inset 0 0 0 6px #e07b16; }
+.tile.grp .tile-label { font-size: clamp(36px, 6vh, 64px); line-height: 1.15; letter-spacing: 4px; }
+.tile.grp .tile-sub { font-size: clamp(18px, 2.6vh, 26px); font-weight: 600; }
+.tile.grp.following { background: rgba(110, 200, 140, .45) !important; }
+.tile.grp.picked { background: #155a35 !important; color: #fff; }

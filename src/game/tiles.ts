@@ -42,6 +42,8 @@ export type Action =
   | 'speed' | 'level' | 'hints' | 'size' | 'threats' | 'blink' | 'side' | 'select' | 'color'
   | 'recal' | 'tune' | 'undo' | 'new' | 'level-up' | 'slower' | 'bigger' | 'resume' | 'retry-bot';
 
+const GLYPH: Record<string, string> = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
+
 export interface Tile {
   id: string;
   label: string;
@@ -57,6 +59,8 @@ export interface Tile {
   wide?: boolean;
   /** совет: этот вариант ведёт к рекомендуемому ходу */
   star?: boolean;
+  /** деление пополам: 0 — левая/первая группа (синяя), 1 — вторая (оранжевая) */
+  group?: 0 | 1;
 }
 
 export type Step = 'type' | 'piece' | 'move';
@@ -423,7 +427,7 @@ export class TileFlow {
     // слежение: строго 2 варианта на экране (лучшие первыми), остальные — по «Ещё»
     // «Ещё» — не плитка, а свет вдоль верхнего края экрана
     // слежение: по одной фигуре (или клетке) на экране — крупно; остальные — плиткой «Ещё»
-    if (this.twoPer && this.ctl.phase === 'piece') return { per: 1, paged: n > 1 };
+    if (this.twoPer && this.ctl.phase === 'piece') return { per: Math.max(1, n), paged: false }; // деление пополам: не больше 2 вариантов
     const cap = (this.perPage === 1 ? 2 : 4) - reserved; // мест под варианты при одной странице
     if (n <= cap) return { per: Math.max(1, cap), paged: false };
     return { per: Math.max(1, cap - 1), paged: true }; // одно место занимает «Ещё»
@@ -471,7 +475,49 @@ export class TileFlow {
     }
     const canBack = !(this.skipped.type && (this.step === 'piece' || this.skipped.piece));
     if (this.edges) return { items: this.options(), reserved: [] };
+    // слежение: фигуры (и клетки) делятся пополам по месту на доске — 2 крупные плитки и большой «Назад»
+    if (this.twoPer) return { items: this.halved(this.options()), reserved: [{ ...back, wide: true }] };
     return { items: this.options(), reserved: canBack ? [back] : [pause] };
+  }
+
+  /** стек сужений: какие варианты остались после выбора половин (сбрасывается при смене шага) */
+  private narrow: { key: string; ids: string[][] } = { key: '', ids: [] };
+  private narrowKey() {
+    return `${this.step}|${this.sector}|${this.from}|${this.destSector}|${this.ctl.game.history().length}`;
+  }
+  private narrowed(): string[] | null {
+    if (this.narrow.key !== this.narrowKey()) this.narrow = { key: this.narrowKey(), ids: [] };
+    return this.narrow.ids[this.narrow.ids.length - 1] ?? null;
+  }
+  private halfGroups: Tile[][] = [];
+  /** клетка варианта на доске: у хода — куда, у фигуры — где стоит */
+  private static sqOf(t: Tile): string {
+    return t.arrow?.to ?? t.squares[t.squares.length - 1] ?? t.squares[0];
+  }
+  /** Делит варианты на 2 группы по месту на доске (по оси, где они разбросаны больше); 2 и меньше — как есть. */
+  private halved(all: Tile[]): Tile[] {
+    const keep = this.narrowed();
+    const items = keep ? all.filter((t) => keep.includes(t.id)) : all;
+    this.halfGroups = [];
+    if (items.length <= 2) return items;
+    const f = (t: Tile) => TileFlow.sqOf(t).charCodeAt(0) - 97, r = (t: Tile) => Number(TileFlow.sqOf(t)[1]) - 1;
+    const spread = (g: (t: Tile) => number) => Math.max(...items.map(g)) - Math.min(...items.map(g));
+    const key = spread(f) >= spread(r) ? (t: Tile) => f(t) * 10 + r(t) : (t: Tile) => r(t) * 10 + f(t);
+    const sorted = [...items].sort((a, b) => key(a) - key(b));
+    const mid = Math.ceil(sorted.length / 2);
+    const groups = [sorted.slice(0, mid), sorted.slice(mid)];
+    this.halfGroups = groups;
+    return groups.map((g, k) => ({
+      id: `grp:${k}`,
+      label: this.step === 'move' ? g.map((t) => TileFlow.sqOf(t)).join(' ') : g.map((t) => (t.glyph ? GLYPH[t.glyph] + '︎' : '•')).join(' '),
+      sub: this.step === 'move' ? (k ? 'эти клетки' : 'эти клетки') : g.map((t) => TileFlow.sqOf(t)).join(' '),
+      squares: g.map((t) => TileFlow.sqOf(t)),
+      group: k as 0 | 1,
+    }));
+  }
+  /** группы на экране сейчас (для подсветки на доске) */
+  get groups(): { squares: string[] }[] {
+    return this.halfGroups.map((g) => ({ squares: g.map((t) => TileFlow.sqOf(t)) }));
   }
 
   /** Плитки крупного режима: всего не больше 4 (2 × 2), все одного размера. */
@@ -546,6 +592,15 @@ export class TileFlow {
       case 'go':
         this.armed = true;
         return { moved: false };
+      case 'grp': {
+        const g = this.halfGroups[Number(val)];
+        if (g) {
+          this.narrowed();
+          this.narrow.ids.push(g.map((t) => t.id));
+          this.page = 0;
+        }
+        return { moved: false };
+      }
       case 'undo':
         this.ctl.undo();
         this.menu = 'main';
@@ -662,6 +717,11 @@ export class TileFlow {
   private back(): { moved: boolean } {
     const ph = this.ctl.phase;
     this.page = 0;
+    if (ph === 'piece' && this.narrowed()) {
+      // шаг назад по делению пополам
+      this.narrow.ids.pop();
+      return { moved: false };
+    }
     if (this.gate && this.armed && ph === 'piece' && this.step === 'type') {
       // с четвертей — обратно к спокойной доске («Ходить», «Пауза», «Вернуть ход»)
       this.armed = false;

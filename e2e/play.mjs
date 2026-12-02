@@ -422,15 +422,15 @@ async function arm(page, off = { x: 0, y: 0 }) {
   {
     const n = await page.locator('.tiles-grid .tile').count();
     const pages = await page.evaluate(() => window.__flow.pages());
-    const np = await page.locator('.tiles-grid .tile[id^="tile-piece"]').count();
-    check(np === 1, `на экране одна фигура (${np}, страниц ${pages}, всего плиток ${n})`);
-    if (pages > 1) {
-      check(await page.isVisible('#tile-more'), '«Ещё» — плитка со светом по рамке');
-      const before = await page.evaluate(() => window.__flow.page);
-      check(await follow('#tile-more'), 'слежение за «Ещё» листает дальше');
+    void pages;
+    const nc = await page.locator('.tiles-grid .tile:not(#tile-back)').count();
+    check(nc <= 2 && (await page.isVisible('#tile-back')), `на экране не больше 2 вариантов и большой «Назад» (${nc}, всего ${n})`);
+    if (await page.locator('#tile-grp-0').count()) {
+      check(await follow('#tile-grp-0'), 'слежение выбирает половину');
       await settle();
-      check((await page.evaluate(() => window.__flow.page)) !== before, 'показаны следующие 2 фигуры');
-      while ((await page.evaluate(() => window.__flow.page)) !== 0) { await follow('#tile-more'); await settle(); }
+      check(await follow('#tile-back'), '«Назад» из половины');
+      await settle();
+      check(await page.locator('#tile-grp-0').count() > 0, 'снова 2 половины');
     }
   }
   check(await follow('#tile-back'), 'слежение за «Назад» возвращает к четвертям');
@@ -440,9 +440,10 @@ async function arm(page, off = { x: 0, y: 0 }) {
   check(await follow('#sector-3'), 'снова четверть');
   await settle();
   const first = () => page.evaluate(() => '#' + document.querySelector('.tiles-grid .tile').id);
-  check(await follow(await first()), 'слежение выбирает фигуру (первой — с лучшим ходом)');
-  await settle();
-  check(await follow(await first()), 'слежение выбирает поле');
+  for (let k = 0; k < 10 && !(await page.locator('#tile-confirm').count()); k++) {
+    check(await follow(await first()), 'слежение выбирает половину / фигуру / поле');
+    await settle();
+  }
   await page.waitForSelector('#tile-confirm .pdot');
   await page.screenshot({ path: out + 'pursuit-confirm.png' });
   await settle();

@@ -330,3 +330,20 @@ body.light .edge.counting .edge-label, body.light .edge.picked .edge-label { col
 .tile.grp.picked { background: #155a35 !important; color: #fff; }
 .back-zone { position: absolute; display: flex; }
 .back-zone .tile { flex: 1; }
+
+/* слежение: полоска набора вверху плитки и «Выбираю…» — дублируют цвет рамки */
+.tile-progress { position: absolute; left: 0; top: 0; height: 7px; width: calc(var(--p, 0) * 100%); background: #1d8a4e; border-radius: 6px 6px 0 0; opacity: 0; pointer-events: none; }
+.tile.primary .tile-progress { background: #d7f5e3; }
+.tile.dwelling .tile-progress, .tile.following .tile-progress { opacity: 1; }
+.tile-choosing { font-size: clamp(15px, 1.5vw, 20px); font-weight: 600; margin-top: 6px; visibility: hidden; }
+.tile.following .tile-choosing, .tile.dwelling .tile-choosing { visibility: visible; }
+.game .tile.dwelling::after { display: none; }
+/* «Сделать этот ход?» и сам ход — крупно */
+.tiles-status.confirming small { font-size: clamp(20px, 2.2vw, 30px); color: inherit; font-weight: 500; }
+/* ход соперника — тёмно-синим, контраст 7,9:1 */
+body.light .tiles-news { color: #204e75; }
+/* узкий экран: «Белыми» и «Чёрными» друг под другом */
+@media (max-aspect-ratio: 1/1) { .halves { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; padding-top: 120px; } body.light .half > div { font-size: clamp(30px, 9vw, 56px); } }
+.home-helper { margin-top: 28px; font-size: clamp(17px, 2vw, 22px); color: #3b4350; max-width: 34ch; text-align: center; }
+button.sector { font: inherit; color: inherit; padding: 0; margin: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.sector:focus-visible, .tile:focus-visible { outline: 5px solid #2f6fd6; outline-offset: -5px; }

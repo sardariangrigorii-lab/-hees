@@ -32,6 +32,10 @@ export interface Profile {
   edgeFlat: number;
   /** шаг «свет вдоль края» уже пройден */
   edgeTuned?: boolean;
+  /** скорость огонька по рамке: спокойно 140 px/с или обычно 200 px/с (быстрее не бывает) */
+  light?: 'calm' | 'normal';
+  /** время до выбора, заданное игроком (мс); не задано — подстраивается само */
+  holdManual?: number;
   /** за кого играть в следующей партии и за кого идёт текущая */
   color: 'w' | 'b';
   playing: 'w' | 'b';
@@ -93,6 +97,8 @@ export function loadProfile(): Profile {
   if (p.playing !== 'b') p.playing = 'w';
   if (!(p.purMin >= 0.55 && p.purMin <= 0.72)) p.purMin = 0.68; // живой взгляд с веб-камеры редко даёт больше
   if (!(p.purHold >= 400 && p.purHold <= 900)) p.purHold = 500;
+  if (p.light !== 'calm') p.light = 'normal';
+  if (p.holdManual !== undefined && ![500, 800, 1200].includes(p.holdManual)) delete p.holdManual;
   if (!(p.edgeMin >= 0.6 && p.edgeMin <= 0.7)) p.edgeMin = 0.65; // живой взгляд у краёв экрана редко даёт больше
   if (!(p.edgeFlat >= 0.7 && p.edgeFlat <= 0.8)) p.edgeFlat = 0.7;
   return p;

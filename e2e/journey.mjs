@@ -214,6 +214,17 @@ await page.evaluate(() => sessionStorage.setItem('keep', '1'));
 await page.goto(base + '?synthetic=1&blinks=1&snoise=0.006');
 const q = await setupFlow('повторный запуск');
 check(!!q, 'повторный запуск: только 2 точки проверки');
+check(/незаконченная партия/.test(await page.locator('.summary').innerText().catch(() => '')), 'повторный запуск: первым — «Продолжить» незаконченную партию');
+await page.waitForTimeout(2100);
+for (let k = 0; k < 600 && !(await page.locator('.countdown').count()); k++) {
+  const b = await page.locator('.half.primary .pdot').boundingBox({ timeout: 200 }).catch(() => null);
+  if (b) await page.mouse.move(b.x + b.width / 2 + OFF.x, b.y + b.height / 2 + OFF.y);
+  await page.waitForTimeout(25);
+}
+await page.waitForFunction(() => !!window.__game, null, { timeout: 8000 }).catch(() => {});
+await page.waitForTimeout(500);
+const sc = await st().catch(() => null);
+check(!!sc && sc.player === 'w' && sc.h >= 2, `«Продолжить»: та же партия за белых (${JSON.stringify(sc)})`);
 check(errors.length === 0, `ошибок в консоли нет ${errors.slice(0, 5).join(' | ')}`);
 await browser.close(); server.close();
 console.log(failed ? `\nНе прошло: ${failed}` : '\nВсе проверки прошли');

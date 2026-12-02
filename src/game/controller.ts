@@ -250,7 +250,11 @@ export class GameController {
     if (this.game.isGameOver()) {
       this.phase = 'over';
       if (this.game.isCheckmate()) this.message = this.game.turn() === this.player ? `Мат. Победили ${this.player === 'w' ? 'чёрные' : 'белые'}.` : 'Мат! Вы победили.';
-      else this.message = 'Ничья.';
+      else {
+        const g = this.game;
+        const why = g.isStalemate() ? 'пат: ходить нечем, но шаха нет' : g.isThreefoldRepetition() ? 'позиция повторилась три раза' : g.isInsufficientMaterial() ? 'мало фигур, чтобы поставить мат' : ' 50 ходов без взятий и ходов пешкой';
+        this.message = `Ничья — ${why.trim()}.`;
+      }
       return;
     }
     if (this.game.turn() !== this.player) {

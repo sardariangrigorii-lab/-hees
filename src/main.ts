@@ -3,7 +3,7 @@
 import { Chess } from 'chess.js';
 import { Calibrator, MIN_POINTS, type PointRecording } from './gaze/calibrator';
 import { DwellSelector, type DwellFire } from './gaze/dwell';
-import { onVerticalEdge, phases, PursuitSelector } from './gaze/pursuit';
+import { onVerticalEdge, pearson, phases, PursuitSelector } from './gaze/pursuit';
 import { GazeSmoother, type Point } from './gaze/filter';
 import type { FrameStatus } from './gaze/features';
 import { percentile } from './gaze/regression';
@@ -456,7 +456,31 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false): Pr
     const t0 = performance.now(), dur = it.edge ? 7000 : 5000;
     const rec = { t0, frames: [] as { t: number; f: number[] | null; p: Point | null }[] };
     recs.push(rec);
-    handler = (smp) => rec.frames.push({ t: smp.t, f: smp.status === 'ok' ? smp.features : null, p: smp.status === 'ok' ? smp.point : null });
+    // живой отклик, как в игре: игра видит слежение — светло-зелёный, уверенно — тёмно-зелёный «✓»
+    // (карты ещё нет, поэтому сравнивается само движение глаз со светом: корреляция не зависит от масштаба)
+    let followMs = 0, lastT = 0, done = false;
+    handler = (smp) => {
+      const fr = { t: smp.t, f: smp.status === 'ok' ? smp.features : null, p: smp.status === 'ok' ? smp.point : null };
+      rec.frames.push(fr);
+      const win = rec.frames.filter((x) => x.t > smp.t - 2000 && (x.f || x.p));
+      let sc = 0;
+      if (win.length >= 20 && smp.t - t0 > 1200) {
+        const sx = win.map((x) => (x.f ? x.f[0] + x.f[2] : x.p!.x)), sy = win.map((x) => (x.f ? x.f[1] + x.f[3] : x.p!.y));
+        const lx: number[] = [], ly: number[] = [];
+        for (const x of win) { const d = probe.dot(tg, x.t - 150); lx.push(d.x); ly.push(d.y); }
+        const rx = Math.abs(pearson(sx, lx)), ry = Math.abs(pearson(sy, ly));
+        sc = tg.shape === 'hline' ? rx : tg.shape === 'vline' ? ry : Math.min(rx, ry);
+      }
+      const on = sc > 0.7;
+      if (on && lastT) followMs += smp.t - lastT;
+      lastT = smp.t;
+      if (!done && followMs > 1500) {
+        done = true;
+        msg.textContent = '✓ Есть! Игра видит, что вы следите.';
+      }
+      it.e.classList.toggle('following', on && !done);
+      it.e.classList.toggle('picked', done);
+    };
     await new Promise<void>((resolve) => {
       const step = () => {
         const t = performance.now();
@@ -470,8 +494,9 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false): Pr
     });
     handler = null;
     light.remove();
+    it.e.classList.remove('following');
   }
-  for (const x of items) x.e.classList.remove('dim');
+  for (const x of items) x.e.classList.remove('dim', 'picked');
   // карта: кадр ↔ где был свет чуть раньше (глаз догоняет свет примерно через 0,15 с)
   const LAG = 150;
   let fitted = false;

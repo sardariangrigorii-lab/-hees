@@ -599,12 +599,13 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   await page.mouse.move(700, 400);
   const until = Date.now() + 200000;
   const tStart = Date.now();
-  let sawDots = false;
+  let sawDots = false, sawPicked = 0;
   while (Date.now() < until) {
     if (await page.locator('.calib-dot:visible').count() && !(await page.locator('.follow-trial').count())) {
       const t = await page.locator('.calib-note').innerText().catch(() => '');
       if (/точк/i.test(t)) sawDots = true;
     }
+    if (await page.locator('.follow-trial .picked').count()) sawPicked++;
     const b = (await page.locator('.follow-trial .pdot').count()) ? await page.locator('.follow-trial .pdot').boundingBox({ timeout: 200 }).catch(() => null) : null;
     if (b) await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
     else if (await page.locator('.halves').count()) break;
@@ -612,6 +613,7 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
     await page.waitForTimeout(25);
   }
   console.log(`  настройка до выбора цвета: ${Math.round((Date.now() - tStart) / 1000)} с`);
+  check(sawPicked > 20, `при настройке цель зеленеет, когда игра видит слежение (${sawPicked})`);
   const fit = await page.evaluate(() => window.__session.followFit);
   check(!sawDots && !!fit?.ok, `карта взгляда построена по свету вокруг кнопок, без точек; ошибки по целям: ${fit?.errs?.join(', ')} px`);
   const res = await page.evaluate(() => window.__session.followTrial);

@@ -25,7 +25,7 @@ const MAX_ADAPT = 160;
 const MAX_TUNE = 240;
 
 export interface SavedCalibration {
-  v: 1;
+  v: 1 | 2;
   mode: 'eyes' | 'head';
   choice: Choice;
   selection: Selection | null;
@@ -111,7 +111,7 @@ export class Calibrator {
   serialize(): SavedCalibration {
     const pack = (ss: Sample[]) => ss.map((x) => [Math.round(x.x), Math.round(x.y), x.w ?? 1, ...x.f.map((v) => Number(v.toPrecision(5)))]);
     return {
-      v: 1,
+      v: 2,
       mode: this.mode,
       choice: this.choice,
       selection: this.selection,
@@ -124,17 +124,18 @@ export class Calibrator {
 
   /** Восстановить сохранённую карту. sx, sy — во сколько раз изменился размер окна с прошлого раза. */
   restore(d: SavedCalibration, sx = 1, sy = 1): boolean {
-    if (!d || d.v !== 1 || !Array.isArray(d.base)) return false;
+    if (!d || (d.v !== 1 && d.v !== 2) || !Array.isArray(d.base)) return false;
     const unpack = (rows: number[][]): Sample[] =>
       rows.filter((r) => r.length === 3 + FEATURE_DIM).map((r) => ({ x: r[0] * sx, y: r[1] * sy, w: r[2], f: r.slice(3) }));
     this.base = unpack(d.base);
     if (this.base.length < 15) return false;
-    this.tune = unpack(d.tune ?? []);
-    this.adapt = unpack(d.adapt ?? []);
+    // в записях версии 1 подстройка могла быть испорчена слежением (2 декабря) — берём только калибровку
+    this.tune = d.v === 2 ? unpack(d.tune ?? []) : [];
+    this.adapt = d.v === 2 ? unpack(d.adapt ?? []) : [];
     this.mode = d.mode;
     this.choice = d.choice;
     this.selection = d.selection;
-    this.errors = (d.errors ?? []).map((e) => e * Math.max(sx, sy));
+    this.errors = d.v === 2 ? (d.errors ?? []).map((e) => e * Math.max(sx, sy)) : [];
     this.refit();
     return true;
   }

@@ -464,6 +464,7 @@ function loadCalibration(): boolean {
   }
 }
 
+const PURSUIT_ADAPT = false;
 const QUICK_POINTS: [number, number][] = [[0.3, 0.35], [0.7, 0.65]];
 const TUNE_POINTS: [number, number][] = [[0.5, 0.5], [0.1, 0.12], [0.9, 0.12], [0.9, 0.88], [0.1, 0.88]];
 
@@ -1572,9 +1573,10 @@ function showTilesGame() {
         p.el.classList.toggle('focus', pur.focused === p.id || purFire === p.id);
         p.el.classList.toggle('frozen', pur.frozen);
       }
-      // очень уверенный выбор: кадры окна — точные места взгляда (на точке), подстраиваем калибровку
+      // подстройка калибровки по слежению выключена: точки слежения лежат только на плитках справа
+      // и перевешивали всю карту взгляда — после нескольких ходов калибровка ломалась
       const tg = purFire && pur.lastPick && pur.lastPick.score > 0.9 ? tgs.find((x) => x.id === purFire) : null;
-      if (tg && calibrator.ready) {
+      if (tg && calibrator.ready && PURSUIT_ADAPT) {
         const pairs = featBuf.filter((b) => b.t > s.t - pur.opts.windowMs).map((b) => ({ ...pur.dotAt(tg, b.t - 60), f: b.f }));
         calibrator.addPursuit(pairs);
         saveCalibration();

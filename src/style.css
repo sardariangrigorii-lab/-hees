@@ -282,14 +282,35 @@ textarea.report-text { display: block; width: min(90vw, 640px); height: 90px; ma
 .countdown { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 300px; font-weight: 800; color: #fff; }
 
 /* белый фон на главной и в настройке: свет экрана освещает лицо в темноте */
-body.light { --bg: #ffffff; --fg: #14171d; --muted: #444b57; --btn: #e6e9ee; }
+body.light { --bg: #ffffff; --fg: #14171d; --muted: #444b57; --btn: #e9ecf1; --panel: #f2f4f7; --accent: #c48a00; --ring: #c48a00; }
+body.light .pdot { background: rgba(21, 90, 53, .7); box-shadow: 0 0 0 1px rgba(255, 255, 255, .8); }
+body.light .game.tracking .following .pdot { background: #155a35; }
+body.light .edge.counting .pdot { background: #fff; }
+body.light .tile.primary, body.light .gbtn.primary, body.light .tile.picked, body.light .sector.picked, body.light .half.picked { color: #fff; }
+body.light .half.following { background: rgba(110, 200, 140, .45); box-shadow: inset 0 0 0 6px rgba(60, 160, 100, .9); }
+body.light .half.picked { background: #155a35; }
+body.light .edge.following { background: rgba(60, 160, 100, .35); }
+body.light #cursor { border-color: rgba(196, 138, 0, .9); }
 body.light .follow-trial .pdot { background: #1d6b45; }
 body.light .follow-trial .sector.trial { border-color: rgba(0, 0, 0, .35); background: rgba(0, 0, 0, .03); }
 body.light .follow-trial .tile.trial { background: #e6e9ee; }
 body.light .edge-label { color: #444b57; }
 body.light .half { color: #14171d; }
-body.light .half.primary { background: #3c9a68; color: #fff; }
+body.light .half.primary { background: #e9ecf1; color: #14171d; }
 body.light .summary { background: #f1f3f6; color: #14171d; }
 .home { justify-content: center; gap: 40px; }
 .start-big { font-size: 72px; font-weight: 800; padding: 40px 120px; border-radius: 32px; border: 0; background: #2f7a55; color: #fff; cursor: pointer; }
 p.big.digits { font-size: 200px; font-weight: 800; line-height: 1; margin: 10px 0; }
+body.light .half small { color: #444b57; }
+body.light .half > div { font-size: 64px; font-weight: 800; }
+body.light .tile-sub { color: #444b57; }
+body.light .tile-glyph { color: #14171d; text-shadow: none; }
+body.light .tile.primary .tile-glyph, body.light .tile.primary .tile-sub, body.light .tile.picked .tile-sub { color: #fff; }
+body.light .tiles-coach { color: #1d6b45; }
+body.light .tiles-threat { color: #b3261e; }
+body.light .follow-note { color: #14171d; }
+body.light .countdown { color: #14171d; }
+body.light .tile, body.light button.tile { border-color: rgba(0, 0, 0, .08); }
+body.light .sector { border-color: rgba(0, 0, 0, .45); }
+body.light .edge-label { color: #444b57; }
+body.light .edge.counting .edge-label, body.light .edge.picked .edge-label { color: #fff; }

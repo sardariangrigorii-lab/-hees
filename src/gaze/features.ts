@@ -91,7 +91,7 @@ export function extractFeatures(f: FaceFrame): FeatureResult {
   // поэтому одной оценки MediaPipe мало — нужно ещё и почти сомкнутое веко.
   const blinkScore = Math.max(f.blinkLeft ?? 0, f.blinkRight ?? 0);
   const minOpen = Math.min(L.open, R.open);
-  if ((blinkScore > BLINK_THRESHOLD && minOpen < 0.14) || minOpen < 0.04) return { status: 'blink', features: null };
+  if ((blinkScore > BLINK_THRESHOLD && minOpen < 0.1) || minOpen < 0.04) return { status: 'blink', features: null };
 
   const ix = (L.ix + R.ix) / 2;
   const iy = (L.iy + R.iy) / 2;

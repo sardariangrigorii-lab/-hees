@@ -211,7 +211,6 @@ function errorInCells(px: number) {
 // ---------- экран: подготовка камеры ----------
 /** Главная: «Шахматы взглядом» и одна большая кнопка «Старт». Камера включается только после неё. */
 function showHome() {
-  document.body.classList.add('light'); // белый фон: свет экрана освещает лицо в темноте
   cursorVisible = false;
   handler = null;
   app.replaceChildren();
@@ -673,21 +672,55 @@ function startScreen() {
 /** Выбор «белые или чёрные», потом новая партия с отсчётом 3, 2, 1. */
 function chooseColor(fresh = true) {
   void fresh;
-  halvesScreen(
-    '<b>Чем играете?</b>',
-    ['Белыми', 'Посмотрите сюда'],
-    ['Чёрными', 'Посмотрите сюда'],
-    (side) => {
-      const c = side === 'left' ? 'w' : 'b';
-      profile.color = profile.playing = c;
-      storage.set(SAVE_KEY, '');
-      tilesSession = null; // всегда новая партия за выбранный цвет
-      saveProf();
-      countdown().then(showGame);
-    },
-  );
-  const h = handler;
+  const pick = (side: 'left' | 'right') => {
+    handler = null;
+    const c = side === 'left' ? 'w' : 'b';
+    profile.color = profile.playing = c;
+    storage.set(SAVE_KEY, '');
+    tilesSession = null; // всегда новая партия за выбранный цвет
+    saveProf();
+    countdown().then(showGame);
+  };
+  halvesScreen('<b>Чем играете?</b>', ['Белыми', 'Следите за светом по рамке'], ['Чёрными', 'Следите за светом по рамке'], pick);
+  let h = handler;
   handler = null;
+  if (profile.select === 'pursuit') {
+    // как везде в игре: свет медленно идёт по рамке половины, слежение выбирает её
+    const halves = [...document.querySelectorAll<HTMLElement>('.half')];
+    const pur = new PursuitSelector({ periodMs: CIRCLE_MS, windowMs: 3000, minScore: profile.purMin, holdMs: Math.max(profile.purHold, 800) });
+    const dots = halves.map((e) => {
+      const d = el('div', 'pdot');
+      e.append(d);
+      return d;
+    });
+    const tgs = () =>
+      halves.map((e, i) => {
+        const r = e.getBoundingClientRect();
+        return { id: i ? 'right' : 'left', cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'rect' as const, ...framePath(r, 16), dir: i ? -1 : 1, phase: i ? Math.PI : 0, rect: r };
+      });
+    const loop = () => {
+      if (!halves[0].isConnected) return;
+      const t = performance.now();
+      tgs().forEach((tg, i) => {
+        const d = pur.dot(tg, t);
+        dots[i].style.transform = `translate(${d.x - tg.rect.left}px, ${d.y - tg.rect.top}px)${onVerticalEdge(tg, pur.angle(tg, t)) ? ' rotate(90deg)' : ''}`;
+      });
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+    h = (smp) => {
+      pur.setTargets(tgs());
+      const fire = pur.update(smp.t, smp.point);
+      const b = pur.best;
+      halves.forEach((e, i) => e.classList.toggle('following', !!b && b.id === (i ? 'right' : 'left') && b.score > 0.6));
+      if (fire) {
+        halves[fire === 'left' ? 0 : 1].classList.add('picked');
+        handler = null;
+        setTimeout(() => pick(fire as 'left' | 'right'), 500);
+      }
+    };
+  }
+  // взгляд ещё на последней цели настройки — первые 2 секунды выбор не засчитывается
   setTimeout(() => {
     if (handler === null && document.querySelector('.halves')) handler = h;
   }, 2000);
@@ -2068,7 +2101,8 @@ function showTilesGame() {
       while (featBuf.length && featBuf[0].t < s.t - 2000) featBuf.shift();
       const tgs = purTargets();
       pur.setTargets(tgs);
-      purFire = st === 'lost' || st === 'settling' ? (pur.reset(), null) : pur.update(s.t, s.point);
+      // короткие потери глаз (моргание, взгляд вниз) не сбрасывают слежение — это делает сам pur.update после 1,5 с
+      purFire = pur.update(s.t, s.point);
       for (const p of purEls) {
         const pr = purFire === p.id ? 1 : pur.progress(p.id, s.t);
         p.el.classList.toggle('dwelling', pr > 0.03);
@@ -2076,7 +2110,7 @@ function showTilesGame() {
         p.el.classList.toggle('focus', pur.focused === p.id || purFire === p.id);
         // светло-зелёный — игра видит, что вы следите за этой плиткой; тёмно-зелёный — выбрано
         const b = pur.best;
-        p.el.classList.toggle('following', !purFire && !pur.frozen && !!b && b.id === p.id && b.score > 0.55);
+        p.el.classList.toggle('following', !purFire && !pur.frozen && !!b && b.id === p.id && b.score > 0.55 && (!p.edge || pur.focused === p.id)); // край зеленеет только когда пошёл отсчёт
         if (purFire === p.id) p.el.classList.add('picked');
         p.el.classList.toggle('frozen', pur.frozen);
       }
@@ -2217,7 +2251,6 @@ function showTilesGame() {
 }
 
 function showGame() {
-  document.body.classList.remove('light');
   if (settings.ui === 'tiles') return showTilesGame();
   cursorVisible = true;
   app.replaceChildren();
@@ -2515,6 +2548,8 @@ async function runAccuracyTest() {
 }
 
 // ---------- старт ----------
+// белый фон везде: свет экрана освещает лицо при плохом освещении
+document.body.classList.add('light');
 if (settings.mouse) {
   if (settings.test === 'accuracy') runAccuracyTest();
   else if (settings.test === 'follow') {

@@ -629,7 +629,13 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   check(ids.length === 10 && ids.every((k) => res[k].own > 0.8), 'каждая цель узнаётся: ' + ids.map((k) => `${k} ${res[k].own.toFixed(2)}/${res[k].other.toFixed(2)}`).join(', '));
   check(/Чем играете/.test(await page.locator('.summary').innerText()), 'после настройки — выбор «белыми или чёрными»');
   await page.screenshot({ path: out + 'choose-color.png' });
-  await lookAt(page, '.half:not(.primary)', 3500);
+  // «Чёрными» — следить за светом по рамке правой половины
+  await page.waitForTimeout(2100);
+  for (let k = 0; k < 400 && !(await page.locator('.countdown').count()); k++) {
+    const b = await page.locator('.half:not(.primary) .pdot').boundingBox({ timeout: 200 }).catch(() => null);
+    if (b) await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.waitForTimeout(25);
+  }
   await page.waitForSelector('.countdown', { timeout: 3000 }).catch(() => {});
   check(/^[321]$/.test(await page.locator('.countdown').innerText().catch(() => '')), 'отсчёт — только крупные цифры 3, 2, 1');
   await page.waitForFunction(() => window.__game?.player === 'b' && window.__game.game.history().length === 1, null, { timeout: 15000 }).catch(() => {});

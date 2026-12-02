@@ -13,7 +13,7 @@ const edges: PursuitTarget[] = [
 const frames: PursuitTarget[] = [0, 1, 2].map((i) => ({ id: `sector:${i}`, cx: 300 + i * 330, cy: 400, r: 0, shape: 'rect', hw: i === 2 ? 180 : 140, hh: 130, dir: i ? -1 : 1, phase: i * Math.PI * 0.7, periodMs: (4 * (i === 2 ? 310 : 270) * 1000) / 200 }));
 
 const EM = 0.65;
-function sim(follow: string | null, opts: { noise: number; gain: number; ms?: number }) {
+function sim(follow: string | null, opts: { noise: number; gain: number; ms?: number; drop?: boolean }) {
   const sel = new PursuitSelector({ periodMs: 6000, windowMs: 3000, minScore: 0.75, holdMs: 500, edgeMin: EM, edgeFlat: 0.7 });
   const list = [...edges, ...frames];
   sel.setTargets(list);
@@ -28,7 +28,9 @@ function sim(follow: string | null, opts: { noise: number; gain: number; ms?: nu
     // карта взгляда: сжатие к центру, сдвиг, шум
     const g = { x: W / 2 + opts.gain * (eye.x - W / 2) + 80 + rnd() * opts.noise, y: H / 2 + opts.gain * (eye.y - H / 2) - 60 + rnd() * opts.noise };
     sm = { x: sm.x + 0.35 * (g.x - sm.x), y: sm.y + 0.35 * (g.y - sm.y) };
-    const id = sel.update(t, sm);
+    // веб-камера: каждый 5-й кадр без глаз и моргание 0,3 с раз в 3 с
+    const lost = opts.drop && (rnd() > 0.6 || t % 3000 < 300);
+    const id = sel.update(t, lost ? null : sm);
     if (id) picks.push({ id, t });
   }
   return picks;
@@ -46,6 +48,26 @@ describe('края экрана при живом взгляде (симуляц
     it(`${f ?? 'неподвижный взгляд'} не включает края (шум ${noise})`, () => {
       const p = sim(f, { noise, gain: 0.6, ms: 60000 });
       expect(p.filter((x) => edges.some((e) => e.id === x.id))).toEqual([]);
+    });
+  }
+});
+
+describe('четверти доски при живом взгляде (симуляция)', () => {
+  for (const noise of [30, 60, 90]) for (const gain of [0.5, 0.8]) {
+    it(`четверть: шум ${noise}, сжатие ${gain}`, () => {
+      const p = sim('sector:0', { noise, gain, ms: 15000 });
+      console.log('sector', noise, gain, p[0]?.id, p[0]?.t);
+      expect(p[0]?.id).toBe('sector:0');
+    });
+  }
+});
+
+describe('потери кадров и моргания не мешают', () => {
+  for (const id of ['sector:0', 'pause', 'back']) {
+    it(`${id} с потерями кадров`, () => {
+      const p = sim(id, { noise: 60, gain: 0.6, ms: 20000, drop: true });
+      console.log('drop', id, p[0]?.id, p[0]?.t);
+      expect(p[0]?.id).toBe(id);
     });
   }
 });

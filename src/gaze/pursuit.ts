@@ -216,7 +216,10 @@ export class PursuitSelector {
       this.frozenAt = null;
     }
     if (!point) {
-      this.reset();
+      // моргание или кадр без глаз (веб-камера теряет их часто, особенно при взгляде вниз):
+      // окно слежения сохраняется, сбрасывается только после долгой потери
+      const last = this.buf[this.buf.length - 1];
+      if (!last || t - last.t > 1500) this.reset();
       return null;
     }
     // резкий скачок взгляда (перевод глаз на другую цель) — начинаем окно заново,

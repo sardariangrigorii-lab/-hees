@@ -280,6 +280,7 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
     navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('denied', 'NotAllowedError'));
   });
   await page.goto(base);
+  await page.click('.start-big'); // главная: сначала большая кнопка «Старт»
   await page.waitForFunction(() => /Камера запрещена/.test(document.body.innerText), null, { timeout: 30000 }).catch(() => {});
   const txt = await page.locator('.screen p.big').innerText();
   check(/Камера запрещена/.test(txt), `сообщение о запрете камеры: «${txt.slice(0, 40)}…»`);
@@ -529,6 +530,7 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto(base);
+  await page.click('.start-big'); // главная: сначала большая кнопка «Старт»
   await page.waitForFunction(() => /Лицо не видно|Глаза/.test(document.body.innerText), null, { timeout: 30000 }).catch(() => {});
   const text = await page.locator('.screen p.big').innerText();
   check(/Лицо не видно/.test(text), `камера и модель работают, статус: «${text}»`);
@@ -551,6 +553,7 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   // выбор задержкой взгляда — прежний путь с точками
   await page.addInitScript(() => { if (!location.search.includes('keep')) { localStorage.clear(); localStorage.setItem('chess-gaze-profile', JSON.stringify({ select: 'dwell' })); } });
   await page.goto(base + '?synthetic=1&dwell=700');
+  await page.click('.start-big'); // главная: сначала большая кнопка «Старт»
   await page.mouse.move(700, 400);
   const until = Date.now() + 90000;
   while (Date.now() < until) {
@@ -571,6 +574,7 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   // следующий запуск: калибровка сохранена — только 2 точки проверки и сразу игра
   await page.evaluate(() => sessionStorage.setItem('keep', '1'));
   await page.goto(base + '?synthetic=1&dwell=700&keep=1');
+  await page.click('.start-big'); // главная: сначала большая кнопка «Старт»
   const t0 = Date.now();
   let sawFull = false;
   while (Date.now() - t0 < 60000) {
@@ -596,6 +600,7 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.addInitScript(() => localStorage.clear());
   await page.goto(base + '?synthetic=1');
+  await page.click('.start-big'); // главная: сначала большая кнопка «Старт»
   await page.mouse.move(700, 400);
   const until = Date.now() + 200000;
   const tStart = Date.now();
@@ -622,9 +627,7 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   const res = await page.evaluate(() => window.__session.followTrial);
   const ids = Object.keys(res ?? {});
   check(ids.length === 10 && ids.every((k) => res[k].own > 0.8), 'каждая цель узнаётся: ' + ids.map((k) => `${k} ${res[k].own.toFixed(2)}/${res[k].other.toFixed(2)}`).join(', '));
-  check(await page.isVisible('.start-btn'), 'после настройки — большая кнопка «Старт»');
-  await lookAt(page, '.start-btn', 4500);
-  check(/Чем играете/.test(await page.locator('.summary').innerText()), 'после «Старт» — выбор «белыми или чёрными»');
+  check(/Чем играете/.test(await page.locator('.summary').innerText()), 'после настройки — выбор «белыми или чёрными»');
   await page.screenshot({ path: out + 'choose-color.png' });
   await lookAt(page, '.half:not(.primary)', 3500);
   await page.waitForSelector('.countdown', { timeout: 3000 }).catch(() => {});

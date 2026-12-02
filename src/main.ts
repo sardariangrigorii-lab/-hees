@@ -209,6 +209,21 @@ function errorInCells(px: number) {
 }
 
 // ---------- экран: подготовка камеры ----------
+/** Главная: «Шахматы взглядом» и одна большая кнопка «Старт». Камера включается только после неё. */
+function showHome() {
+  document.body.classList.add('light'); // белый фон: свет экрана освещает лицо в темноте
+  cursorVisible = false;
+  handler = null;
+  app.replaceChildren();
+  const s = el('div', 'screen home light');
+  s.append(el('h1', '', 'Шахматы взглядом'));
+  const go = el('button', 'start-big', 'Старт');
+  go.onclick = () => showSetup();
+  s.append(go);
+  app.append(s);
+  go.focus();
+}
+
 async function showSetup() {
   cursorVisible = false;
   handler = null;
@@ -249,6 +264,7 @@ async function showSetup() {
   const speedBtn = el('button', 'help', `Скорость выбора: ${speed().label}`);
   speedBtn.onclick = () => (speedBtn.textContent = `Скорость выбора: ${nextSpeed().label}`);
   row.append(go, ' ', fs, ' ', modeBtn, ' ', speedBtn);
+  if (profile.select === 'pursuit') modeBtn.hidden = speedBtn.hidden = true; // только глаза — без лишних кнопок
   s.append(h, p, prev, hint, row);
   app.append(s);
   fs.onclick = () => document.documentElement.requestFullscreen?.().catch(() => {});
@@ -322,11 +338,16 @@ async function showSetup() {
       okSince ??= f.t;
       const left = Math.ceil((3000 - (f.t - okSince)) / 1000);
       prev.classList.add('ok');
-      p.textContent = left > 0 ? `Глаза видно. ${follow ? 'Настройка' : storage.get(CALIB_KEY) ? 'Короткая проверка' : 'Калибровка'} начнётся через ${left}…` : 'Начинаем.';
+      if (follow) {
+        // отсчёт без надписей: только крупные цифры
+        p.textContent = left > 0 ? String(left) : '';
+        p.classList.add('digits');
+      } else p.textContent = left > 0 ? `Глаза видно. ${storage.get(CALIB_KEY) ? 'Короткая проверка' : 'Калибровка'} начнётся через ${left}…` : 'Начинаем.';
       if (f.t - okSince >= 3000) start();
     } else {
       okSince = null;
       prev.classList.remove('ok');
+      p.classList.remove('digits');
       p.textContent = f.status === 'blink' ? 'Глаза закрыты или прищурены. Откройте глаза.' : 'Лицо не видно. Посмотрите в камеру.';
     }
   };
@@ -622,7 +643,7 @@ async function runFollowSetup() {
     profile.size = chooseTileSize(calibrator.errorP80(), tilesGeometry(innerWidth, innerHeight, profile.side));
     saveProf();
   }
-  startScreen();
+  chooseColor(true);
 }
 
 /** Главная кнопка «Старт» — одна большая цель на весь экран, выбирается взглядом. */
@@ -695,7 +716,7 @@ async function recordPoints(points: [number, number][], dot: HTMLElement, note: 
       dot.classList.remove('shrink');
       dot.style.left = `${x}px`;
       dot.style.top = `${y}px`;
-      const what = inputMode() === 'head' ? 'наведите нос на точку' : 'смотрите на точку';
+      const what = calibrator.mode === 'head' ? 'наведите нос на точку' : 'смотрите на точку';
       note.textContent = attempt ? `Ещё раз: ${what}` : what[0].toUpperCase() + what.slice(1);
       await sleep(900);
       dot.classList.add('shrink');
@@ -2196,6 +2217,7 @@ function showTilesGame() {
 }
 
 function showGame() {
+  document.body.classList.remove('light');
   if (settings.ui === 'tiles') return showTilesGame();
   cursorVisible = true;
   app.replaceChildren();
@@ -2504,4 +2526,4 @@ if (settings.mouse) {
       else showGame();
     });
   } else showGame();
-} else showSetup();
+} else showHome();

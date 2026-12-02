@@ -315,7 +315,9 @@ body.light .sector { border-color: rgba(0, 0, 0, .45); }
 body.light .edge-label { color: #444b57; }
 body.light .edge.counting .edge-label, body.light .edge.picked .edge-label { color: #fff; }
 .follow-trial .done-trial { opacity: .12; }
-.trial-ok { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 40px; font-weight: 800; color: #fff; pointer-events: none; }
+.trial-ok { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 44px; font-weight: 800; color: #fff; pointer-events: none;
+  background: #1d8a4e; border-radius: inherit; z-index: 3; }
+.trial-ok.skip { background: #8a8f98; }
 
 /* деление пополам: группа 1 — синяя, группа 2 — оранжевая, и на доске, и на плитке */
 .sq.grp0 { box-shadow: inset 0 0 0 5px #2f6fd6; background-image: linear-gradient(rgba(47, 111, 214, .38), rgba(47, 111, 214, .38)); }
@@ -326,3 +328,5 @@ body.light .edge.counting .edge-label, body.light .edge.picked .edge-label { col
 .tile.grp .tile-sub { font-size: clamp(18px, 2.6vh, 26px); font-weight: 600; }
 .tile.grp.following { background: rgba(110, 200, 140, .45) !important; }
 .tile.grp.picked { background: #155a35 !important; color: #fff; }
+.back-zone { position: absolute; display: flex; }
+.back-zone .tile { flex: 1; }

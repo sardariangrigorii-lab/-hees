@@ -522,6 +522,7 @@ export class TileFlow {
 
   /** Плитки крупного режима: всего не больше 4 (2 × 2), все одного размера. */
   private bigTiles(): { options: Tile[]; nav: Tile[] } {
+    this.halfGroups = [];
     const { items, reserved } = this.bigItems();
     const { per, paged } = this.bigPaging(items.length, reserved.length);
     const pages = Math.max(1, Math.ceil(items.length / per));

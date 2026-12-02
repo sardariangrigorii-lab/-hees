@@ -1,5 +1,6 @@
 // Точка входа: экраны настройки, калибровки, результатов, игры и проверки точности.
 
+import { arrangeFrames } from './gaze/arrange';
 import { Chess } from 'chess.js';
 import { Calibrator, MIN_POINTS, type PointRecording } from './gaze/calibrator';
 import { DwellSelector, type DwellFire } from './gaze/dwell';
@@ -464,13 +465,13 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false): Pr
   for (let i = 0; i < items.length; i++) {
     const it = items[i], tg = targets[i];
     for (const x of items) x.e.classList.toggle('dim', x !== it);
-    // один круг света вокруг блока; засчитано — свет останавливается, блок зеленеет, «✓ Готово»;
-    // не засчитано — «Ещё раз» и тот же блок снова (не больше 3 кругов)
+    // засчитано — свет останавливается, на блоке крупно «✓ Готово», блок притухает, следующий
     const dur = Math.min(8000, Math.max(5000, (tg as { periodMs?: number }).periodMs ?? 5000));
     const rec = { t0: performance.now(), frames: [] as { t: number; f: number[] | null; p: Point | null }[] };
     recs.push(rec);
-    for (let attempt = 0; attempt < 3; attempt++) {
-      msg.textContent = attempt ? 'Ещё раз — следите глазами за светом' : `Следите глазами за светом ${it.label}`;
+    {
+      // свет едет по рамке без остановки, пока игра не засчитает слежение (не больше 40 с)
+      msg.textContent = `Следите глазами за светом ${it.label}`;
       const light = el('div', 'pdot');
       it.e.append(light);
       const t0 = performance.now();
@@ -496,36 +497,31 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false): Pr
         lastT = smp.t;
         it.e.classList.toggle('following', on);
       };
-      await new Promise<void>((resolve) => {
+      const ok = await new Promise<boolean>((resolve) => {
         const step = () => {
           const t = performance.now();
           const d = probe.dot(tg, t);
           const r = it.e.getBoundingClientRect();
           light.style.transform = `translate(${d.x - r.left}px, ${d.y - r.top}px)${tg.shape === 'vline' || (tg.shape === 'rect' && onVerticalEdge(tg, probe.angle(tg, t))) ? ' rotate(90deg)' : ''}`;
-          if (t - t0 < dur) requestAnimationFrame(step);
-          else resolve();
+          if (followMs > 1500 && t - t0 >= dur) return resolve(true);
+          if (t - t0 > 40000) return resolve(false);
+          if (t - t0 > dur + 2000) msg.textContent = 'Свет едет дальше — просто следите за ним глазами';
+          requestAnimationFrame(step);
         };
         requestAnimationFrame(step);
       });
       handler = null;
       light.remove();
       it.e.classList.remove('following');
-      const ok = followMs > 1500;
-      if (ok || attempt === 2) {
-        if (ok) {
-          it.e.classList.add('picked');
-          msg.textContent = '✓ Готово';
-          const okEl = el('div', 'trial-ok', '✓ Готово');
-          it.e.append(okEl);
-          await sleep(1100);
-          okEl.remove();
-          it.e.classList.remove('picked');
-        }
-        it.e.classList.add('done-trial');
-        break;
-      }
-      msg.textContent = 'Не получилось — ещё раз';
-      await sleep(1100);
+      // итог блока виден крупно на самом блоке: «✓ Готово» или «Дальше»
+      it.e.classList.add(ok ? 'picked' : 'skipped');
+      msg.textContent = ok ? '✓ Готово' : 'Этот блок пропускаем — дальше';
+      const okEl = el('div', ok ? 'trial-ok' : 'trial-ok skip', ok ? '✓ Готово' : 'Дальше');
+      it.e.append(okEl);
+      await sleep(1300);
+      okEl.remove();
+      it.e.classList.remove('picked', 'skipped');
+      it.e.classList.add('done-trial');
     }
   }
   for (const x of items) x.e.classList.remove('dim', 'picked', 'done-trial');
@@ -837,11 +833,11 @@ const EDGE_SPEED = 115;
 /** свет по рамке вокруг блока: одна скорость на всех блоках, px/с (не время круга — иначе на большом блоке летит) */
 const FRAME_SPEED = 200;
 /** рамка не длиннее этого: на большом блоке («Подтвердить») — вокруг надписи, чтобы в окне слежения были углы */
-const FRAME_MAX_W = 360, FRAME_MAX_H = 260;
 const CIRCLE_MS = 6000;
 /** путь света по рамке блока r (inset — отступ от края) */
 function framePath(r: DOMRect, inset: number) {
-  const hw = Math.min(r.width / 2 - inset, FRAME_MAX_W / 2), hh = Math.min(r.height / 2 - inset, FRAME_MAX_H / 2);
+  // свет идёт по всей рамке блока, у самого края
+  const hw = Math.max(10, r.width / 2 - inset), hh = Math.max(10, r.height / 2 - inset);
   return { hw, hh, periodMs: ((4 * (hw + hh)) / FRAME_SPEED) * 1000 };
 }
 const QUICK_POINTS: [number, number][] = [[0.3, 0.35], [0.7, 0.65]];
@@ -1385,7 +1381,10 @@ function showTilesGame() {
   cursorVisible = true;
   app.replaceChildren();
   // крупный режим: пока выбирают четверть, доска большая; когда выбирают плитками — доска меньше, плитки крупнее
-  const layoutKey = `${flow.big}|${flow.big && flow.pickingSector}|${ctl.player}`;
+  flow.tiles(); // узнать, делятся ли варианты пополам (тогда «Назад» — под доской)
+  const halvingNow = () => flow.big && flow.groups.length > 0 && innerWidth > innerHeight;
+  const halving = halvingNow();
+  const layoutKey = `${flow.big}|${flow.big && flow.pickingSector}|${ctl.player}|${halving}`;
   const flip = ctl.player === 'b';
   // при слежении команды — свет вдоль краёв экрана: «Ещё» сверху, «Пауза» слева, «Подтвердить» справа, «Назад» снизу
   const EDGE = 0; // полос вдоль краёв экрана больше нет
@@ -1394,7 +1393,16 @@ function showTilesGame() {
   G.sideY += EDGE;
   G.boardX += EDGE;
   G.sideX += EDGE;
+  // при делении пополам «Назад» — большой блок под доской, справа только 2 плитки выбора
+  const BACK_H = 200;
+  if (halving) {
+    G.S = Math.min(G.S, innerHeight - 48 - BACK_H);
+    G.boardY = 16;
+  }
   const S = G.S;
+  const backZone = el('div', 'back-zone');
+  backZone.hidden = !halving;
+  Object.assign(backZone.style, { left: `${G.boardX}px`, top: `${G.boardY + S + 16}px`, width: `${S}px`, height: `${innerHeight - G.boardY - S - 32}px` });
   const root = el('div', 'game');
   const viewport = el('div', 'viewport');
   Object.assign(viewport.style, { left: `${G.boardX}px`, top: `${G.boardY}px`, width: `${S}px`, height: `${S}px` });
@@ -1442,7 +1450,7 @@ function showTilesGame() {
     clearTimeout(flashTimer);
     flashTimer = window.setTimeout(() => (flash.hidden = true), 1200);
   };
-  root.append(viewport, side, banner, edgeTop, edgeLeft, edgeRight, edgeBottom, flash);
+  root.append(viewport, side, backZone, banner, edgeTop, edgeLeft, edgeRight, edgeBottom, flash);
   app.append(root);
 
   const gt = new GazeTargets();
@@ -1475,7 +1483,7 @@ function showTilesGame() {
     log.push({ t: Math.round(performance.now()), adjust: why, min: profile.purMin, hold: profile.purHold });
   }
   /** цели со светящейся полоской на рамке: элемент, полоска, фаза и направление */
-  let purEls: { id: string; el: HTMLElement; dot: HTMLElement; phase: number; dir: number; edge: boolean }[] = [];
+  let purEls: { id: string; el: HTMLElement; dot: HTMLElement; phase: number; dir: number; edge: boolean; periodMs?: number }[] = [];
   let lastPurLog = 0;
   let purPending = false;
   (window as any).__pur = pur;
@@ -1704,7 +1712,7 @@ function showTilesGame() {
         return { id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'hline' as const, hw: r.width / 2 - 150, hh: 0, dir: 1, phase: p.phase, strict: true, periodMs: (4 * (r.width / 2 - 150) * 1000) / EDGE_SPEED, rect: r, p };
       }
       // маленький медленный круг в центре цели: одинаковый размер и скорость во всех плитках
-      return { id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'rect' as const, ...framePath(r, p.el.classList.contains('sector') ? 16 : 9), dir: p.dir, phase: p.phase, rect: r, p };
+      return { id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'rect' as const, ...framePath(r, p.el.classList.contains('sector') ? 16 : 9), ...(p.periodMs ? { periodMs: p.periodMs } : {}), dir: p.dir, phase: p.phase, rect: r, p };
     });
   }
   function placeDots(t: number) {
@@ -1727,7 +1735,8 @@ function showTilesGame() {
     labels();
     syncBig(flow, ctl);
     // доска должна стать больше или меньше — перестраиваем экран (партия и шаг сохраняются)
-    if (`${flow.big}|${flow.big && flow.pickingSector}|${ctl.player}` !== layoutKey) {
+    flow.tiles();
+    if (`${flow.big}|${flow.big && flow.pickingSector}|${ctl.player}|${halvingNow()}` !== layoutKey) {
       handler = null;
       return showTilesGame();
     }
@@ -1738,9 +1747,11 @@ function showTilesGame() {
     navRow.replaceChildren();
     tileById = new Map();
     const map = new Map<string, HTMLElement>();
+    backZone.replaceChildren();
     for (const t of options) {
       const e = tileEl(t, 'opt');
-      grid.append(e);
+      if (halving && t.id === 'back') backZone.append(e);
+      else grid.append(e);
       map.set(t.id, e);
       tileById.set(t.id, t);
     }
@@ -1788,6 +1799,13 @@ function showTilesGame() {
         // соседние цели — в разные стороны, так их движения не похожи друг на друга
         purEls.push({ id, el: e, dot, phase: ph[i], dir: i % 2 ? -1 : 1, edge: false });
       });
+      // один период на всех: свет обходит каждую рамку целиком за одно время,
+      // фазы и стороны подобраны так, чтобы движения блоков не были похожи и свет не ехал рядом
+      const frames = purEls.map((p) => { const r = p.el.getBoundingClientRect(); return { r, f: framePath(r, p.el.classList.contains('sector') ? 16 : 9) }; });
+      // не быстрее FRAME_SPEED ни на одном блоке; самый маленький — не медленнее 120 px/с
+      const period = Math.min(Math.max(...frames.map((x) => x.f.periodMs)), (Math.min(...frames.map((x) => x.f.periodMs)) * FRAME_SPEED) / 120);
+      const plan = arrangeFrames(frames.map(({ r, f }) => ({ cx: r.left + r.width / 2, cy: r.top + r.height / 2, hw: f.hw, hh: f.hh })), period);
+      purEls.forEach((p, i) => { p.phase = plan[i].phase; p.dir = plan[i].dir; p.periodMs = period; });
       // «Ещё» вверху, «Пауза» слева, «Назад» внизу: свет ходит туда-обратно, у верха и низа — в противофазе
       const et = flow.edgeTargets();
       edgeTop.hidden = !et.more;
@@ -1806,7 +1824,7 @@ function showTilesGame() {
     }
     thinkSince = null; // новый экран: взгляд на доску считается заново
     nearSquares = new Set(flow.lookAt ? options.map((t) => t.arrow?.to ?? t.squares[0]).filter(Boolean) : []);
-    grid.dataset.n = String(options.length);
+    grid.dataset.n = String(grid.children.length);
     grid.dataset.size = String(profile.size);
     if (kbd) (document.getElementById(kbd) ?? side.querySelector<HTMLElement>('.tile'))?.focus();
     navRow.hidden = nav.length === 0;

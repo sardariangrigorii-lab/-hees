@@ -3,7 +3,7 @@
 import { Chess } from 'chess.js';
 import { Calibrator, MIN_POINTS, type PointRecording } from './gaze/calibrator';
 import { DwellSelector, type DwellFire } from './gaze/dwell';
-import { onVerticalEdge, phases, PursuitSelector } from './gaze/pursuit';
+import { onVerticalEdge, pearson, phases, PursuitSelector } from './gaze/pursuit';
 import { GazeSmoother, type Point } from './gaze/filter';
 import type { FrameStatus } from './gaze/features';
 import { percentile } from './gaze/regression';
@@ -385,6 +385,54 @@ function collect(minMs: number, maxMs: number, want: number): Promise<{ features
   });
 }
 
+/**
+ * Шаг калибровки «свет вдоль края»: точка медленно проходит вдоль верхнего, потом нижнего края во всю ширину,
+ * игрок следит глазами. По тому, как взгляд повторяет движение, подбираются порог и допуск для «Паузы» и «Назад».
+ */
+async function edgeTrial(dot: HTMLElement, note: HTMLElement) {
+  const res: { r: number; flat: number }[] = [];
+  for (const [y, label] of [[26, 'верхнего'], [innerHeight - 26, 'нижнего']] as const) {
+    dot.classList.remove('shrink');
+    dot.classList.add('edge-dot');
+    dot.style.left = '40px';
+    dot.style.top = `${y}px`;
+    note.textContent = `Следите глазами за точкой вдоль ${label} края экрана`;
+    await sleep(1200);
+    const pts: { g: Point; x: number }[] = [];
+    const t0 = performance.now(), dur = (innerWidth - 80) / EDGE_SPEED * 1000;
+    const pos = (t: number) => 40 + (innerWidth - 80) * Math.min(1, Math.max(0, (t - t0) / dur));
+    handler = (s) => {
+      if (s.point && s.status === 'ok') pts.push({ g: s.point, x: pos(s.t - 120) });
+    };
+    await new Promise<void>((resolve) => {
+      const step = () => {
+        const t = performance.now();
+        dot.style.left = `${pos(t)}px`;
+        if (t - t0 < dur) requestAnimationFrame(step);
+        else resolve();
+      };
+      requestAnimationFrame(step);
+    });
+    handler = null;
+    if (pts.length < 30) continue;
+    const gx = pts.map((p) => p.g.x), gy = pts.map((p) => p.g.y), dx = pts.map((p) => p.x);
+    const sd = (a: number[]) => {
+      const m = a.reduce((q, v) => q + v, 0) / a.length;
+      return Math.sqrt(a.reduce((q, v) => q + (v - m) ** 2, 0) / a.length);
+    };
+    res.push({ r: pearson(gx, dx), flat: sd(gy) / Math.max(1, sd(gx)) });
+  }
+  dot.classList.remove('edge-dot');
+  sessionData.edgeTrial = res;
+  profile.edgeTuned = true;
+  saveProf();
+  if (res.length === 2 && Math.min(...res.map((x) => x.r)) > 0.5) {
+    profile.edgeMin = Math.min(0.85, Math.max(0.6, Math.round((Math.min(...res.map((x) => x.r)) - 0.1) * 100) / 100));
+    profile.edgeFlat = Math.min(1.6, Math.max(0.7, Math.round(Math.max(...res.map((x) => x.flat)) * 1.4 * 100) / 100));
+    saveProf();
+  }
+}
+
 async function recordPoints(points: [number, number][], dot: HTMLElement, note: HTMLElement): Promise<PointRecording[]> {
   const recs: PointRecording[] = [];
   for (const [fx, fy] of points) {
@@ -465,6 +513,8 @@ function loadCalibration(): boolean {
 }
 
 const PURSUIT_ADAPT = false;
+/** скорость света вдоль краёв экрана, px/с — спокойное слежение */
+const EDGE_SPEED = 170;
 const QUICK_POINTS: [number, number][] = [[0.3, 0.35], [0.7, 0.65]];
 const TUNE_POINTS: [number, number][] = [[0.5, 0.5], [0.1, 0.12], [0.9, 0.12], [0.9, 0.88], [0.1, 0.88]];
 
@@ -512,6 +562,8 @@ async function runQuickCheck() {
     saveCalibration();
     note.textContent = 'Всё в порядке — продолжаем.';
     await sleep(1200);
+    // один раз: научить игру, как ваши глаза следят за светом вдоль краёв («Пауза», «Назад»)
+    if (profile.select === 'pursuit' && !profile.edgeTuned) await edgeTrial(dot, note);
     return showGame();
   }
   await runTune(dot, note, recs);
@@ -536,6 +588,7 @@ async function runTune(dot?: HTMLElement, note?: HTMLElement, extra: PointRecord
   if (errs.length) calibrator.setValidationErrors(errs);
   calibrator.addTuning(check, 2);
   saveCalibration();
+  if (profile.select === 'pursuit') await edgeTrial(dot, note);
   const p80 = calibrator.errorP80();
   if (!profile.sizeManual) {
     profile.size = chooseTileSize(p80, tilesGeometry(innerWidth, innerHeight, profile.side));
@@ -637,6 +690,7 @@ async function runCalibration() {
   sessionData.validation = valid;
   sessionData.validationMedians = medians;
   sessionData.selection = calibrator.selection;
+  if (profile.select === 'pursuit') await edgeTrial(dot, note);
   showResults(medians);
 }
 
@@ -1039,7 +1093,8 @@ function showTilesGame() {
   const setDwell = () => (gt.sel.opts.dwellMs = pursuitOn ? 1e9 : dwellMs());
   setDwell();
   // спокойный темп: полоска света обходит рамку плитки за 4 с
-  const pur = new PursuitSelector({ periodMs: 4000, windowMs: 2800, minScore: profile.purMin, holdMs: profile.purHold });
+  // спокойный темп: свет обходит плитку за 6 с, у краёв экрана идёт ~170 px/с во всю ширину
+  const pur = new PursuitSelector({ periodMs: 6000, windowMs: 3000, minScore: profile.purMin, holdMs: profile.purHold, edgeMin: profile.edgeMin, edgeFlat: profile.edgeFlat });
   // подстройка строгости: ошибочный выбор (сразу «Назад») — строже; долго не выходит выбрать — мягче
   let lastPick: { id: string; t: number } | null = null;
   let struggleSince = performance.now();
@@ -1231,8 +1286,8 @@ function showTilesGame() {
       const r = p.el.getBoundingClientRect();
       // путь — по рамке плитки, чуть внутри края
       if (p.edge) {
-        // туда-обратно у середины края, в своём темпе (2,4 с) — так не совпадает с плитками
-        return { id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'hline' as const, hw: Math.min(180, r.width / 4), hh: 0, dir: 1, phase: p.phase, strict: true, periodMs: 2400, rect: r, p };
+        // туда-обратно во всю ширину края, медленно (EDGE_SPEED); «Пауза» и «Назад» — в противоположные стороны
+        return { id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'hline' as const, hw: r.width / 2 - 40, hh: 0, dir: 1, phase: p.phase, strict: true, periodMs: (4 * (r.width / 2 - 40) * 1000) / EDGE_SPEED, rect: r, p };
       }
       const inset = p.el.classList.contains('sector') ? 16 : 9;
       return {

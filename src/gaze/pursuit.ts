@@ -35,6 +35,10 @@ export interface PursuitOpts {
   minStdPx: number;
   /** после выбора точки замирают */
   freezeMs: number;
+  /** полоски у края экрана: свой порог и насколько вертикальный разброс взгляда может быть больше горизонтального
+      (подбирается на калибровке под глаза игрока) */
+  edgeMin: number;
+  edgeFlat: number;
 }
 
 export const PURSUIT_DEFAULTS: PursuitOpts = {
@@ -45,6 +49,8 @@ export const PURSUIT_DEFAULTS: PursuitOpts = {
   holdMs: 500,
   minStdPx: 15,
   freezeMs: 1000,
+  edgeMin: 0.8,
+  edgeFlat: 1,
 };
 
 /** Сдвиги по времени (взгляд сглажен и запаздывает): берём лучший. */
@@ -210,7 +216,7 @@ export class PursuitSelector {
     const sx = std(gx), sy = std(gy);
     const still = Math.hypot(sx, sy) < this.opts.minStdPx;
     // для полоски вдоль края взгляд должен ходить по горизонтали, а не по кругу
-    const flat = sy < 0.7 * sx;
+    const flat = sy < this.opts.edgeFlat * sx;
     this.scores.clear();
     for (const tg of this.targets) {
       let best = -1;
@@ -225,7 +231,15 @@ export class PursuitSelector {
         // обе оси должны совпадать заметно: иначе движение вдоль края экрана путается с рамкой плитки
         const rx = pearson(gx, dx);
         if (tg.shape === 'hline') {
-          best = Math.max(best, flat ? rx : Math.min(rx, 0.2));
+          // взгляд идёт по горизонтали в ту же сторону и примерно с той же скоростью, что свет
+          let cov = 0, vd = 0;
+          const mg = gx.reduce((a, v) => a + v, 0) / gx.length, md = dx.reduce((a, v) => a + v, 0) / dx.length;
+          for (let i = 0; i < gx.length; i++) {
+            cov += (gx[i] - mg) * (dx[i] - md);
+            vd += (dx[i] - md) ** 2;
+          }
+          const k = vd > 0 ? cov / vd : 0;
+          best = Math.max(best, flat && k > 0.25 && k < 4 ? rx : Math.min(rx, 0.2));
           continue;
         }
         const ry = pearson(gy, dy);
@@ -239,7 +253,7 @@ export class PursuitSelector {
     const [top, second] = [ranked[0], ranked[1]];
     const topT = this.targets.find((x) => x.id === top[0]);
     const strict = !!topT?.strict;
-    const ok = !still && top[1] > this.opts.minScore + (strict ? 0.07 : 0) && top[1] - (second?.[1] ?? -1) > this.opts.margin;
+    const ok = !still && top[1] > (strict ? this.opts.edgeMin : this.opts.minScore) && top[1] - (second?.[1] ?? -1) > this.opts.margin;
     if (!ok) {
       this.leader = null;
       return null;

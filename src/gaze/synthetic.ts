@@ -29,7 +29,7 @@ export class SyntheticTracker {
       f[0] = ix + n(); f[1] = iy + n(); f[2] = ix + n(); f[3] = iy + n();
       f[4] = 0.3 - 0.04 * v; f[5] = 0.3 - 0.04 * v;
       f[6] = ix * ix; f[7] = iy * iy; f[8] = ix * iy;
-      f[11] = 0.5; f[12] = 0.45; f[13] = 0.12;
+      f[11] = 0.5 + ((globalThis as { __headShift?: number }).__headShift ?? 0); f[12] = 0.45; f[13] = 0.12; // __headShift — проверка подсказки «Верните голову»
       this.cbs.forEach((c) => c({ t, status: 'ok', features: f }));
     }, 33);
   }

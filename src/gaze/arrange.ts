@@ -41,7 +41,7 @@ export function arrangeFrames(geos: FrameGeo[], periodMs: number): { phase: numb
     const r: number[] = [];
     if (sx > 0.25 * mx) r.push(pearson(gx, dx));
     if (sy > 0.25 * mx) r.push(pearson(gy, dy));
-    return Math.min(...r);
+    return r.length ? Math.min(...r) : -1;
   };
   // цена пары настроек: худшее окно (взгляд за A засчитан B или наоборот) плюс накладка рядом
   const cache = new Map<string, number>();
@@ -60,11 +60,29 @@ export function arrangeFrames(geos: FrameGeo[], periodMs: number): { phase: numb
     cache.set(key, c);
     return c;
   };
-  // перебор: первая цель — фаза 0 по часовой, остальные — все настройки
-  let best: number[] = [], bestMax = Infinity, bestSum = Infinity;
+  // сначала жадно: каждой цели по очереди лучшая настройка — это стартовая планка для перебора
+  const greedy = [0];
+  let bestMax = -Infinity, bestSum = 0;
+  for (let i = 1; i < n; i++) {
+    let bc = 0, bm = Infinity, bs = Infinity;
+    for (let c = 0; c < configs.length; c++) {
+      let m = -Infinity, s = 0;
+      for (let j = 0; j < i; j++) { const v = pairCost(j, greedy[j], i, c); m = Math.max(m, v); s += v; }
+      if (m < bm || (m === bm && s < bs)) { bm = m; bs = s; bc = c; }
+    }
+    greedy.push(bc);
+    bestMax = Math.max(bestMax, bm);
+    bestSum += bs;
+  }
+  // перебор: первая цель — фаза 0 по часовой, остальные — все настройки;
+  // целей много — перебор ограничен по времени, остаётся лучшее найденное
+  let best = greedy;
   const cur = [0];
+  const t0 = Date.now();
+  let nodes = 0, stop = false;
   const rec = (i: number, mx: number, sum: number) => {
-    if (mx > bestMax) return;
+    if (stop || mx > bestMax || (mx === bestMax && sum >= bestSum)) return;
+    if ((++nodes & 1023) === 0 && Date.now() - t0 > 60) { stop = true; return; }
     if (i === n) {
       if (mx < bestMax || (mx === bestMax && sum < bestSum)) { bestMax = mx; bestSum = sum; best = [...cur]; }
       return;

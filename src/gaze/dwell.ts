@@ -142,6 +142,8 @@ export class DwellSelector {
     this.armBlocked = null;
     this.armCheck = !!this.opts.rearm;
     this.awayMs = 0;
+    this.pendingId = undefined;
+    this.idleSince = null;
   }
 
   /** Прогресс цели 0..1 для отрисовки кольца. */

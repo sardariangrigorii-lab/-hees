@@ -65,25 +65,23 @@ export class Calibrator {
   mode: 'eyes' | 'head' = 'eyes';
 
   setCalibration(points: PointRecording[]): void {
-    this.base = [];
-    this.adapt = [];
-    this.tune = [];
-    this.errors = [];
     const per = points.map((p) => ({
       x: p.x,
       y: p.y,
       samples: trimPoint(p).filter((f) => f.length === FEATURE_DIM).map((f) => ({ f, x: p.x, y: p.y, w: 1 })),
     }));
-    this.base = per.flatMap((p) => p.samples);
+    const base = per.flatMap((p) => p.samples);
     // карта строится только по точкам со всех сторон экрана: 20 кадров у одной точки — не калибровка
     const good = per.filter((p) => p.samples.length >= 4);
     const xs = good.map((p) => p.x), ys = good.map((p) => p.y);
     const span = (v: number[]) => (v.length ? Math.max(...v) - Math.min(...v) : 0);
     const allX = span(points.map((p) => p.x)), allY = span(points.map((p) => p.y));
-    if (this.base.length < 15 || good.length < MIN_POINTS || span(xs) < 0.6 * allX || span(ys) < 0.6 * allY) {
-      this.base = [];
-      throw new CalibrationError(good.length);
-    }
+    // неудачная перенастройка не трогает прежнюю рабочую карту
+    if (base.length < 15 || good.length < MIN_POINTS || span(xs) < 0.6 * allX || span(ys) < 0.6 * allY) throw new CalibrationError(good.length);
+    this.base = base;
+    this.adapt = [];
+    this.tune = [];
+    this.errors = [];
     this.selection = selectMap(per, this.mode === 'head' ? HEAD_SETS : FEATURE_SETS);
     this.choice = this.selection.choice;
     this.refit();
@@ -153,13 +151,17 @@ export class Calibrator {
     if (!d || (d.v !== 1 && d.v !== 2) || !Array.isArray(d.base)) return false;
     const unpack = (rows: number[][]): Sample[] =>
       rows.filter((r) => r.length === 3 + FEATURE_DIM).map((r) => ({ x: r[0] * sx, y: r[1] * sy, w: r[2], f: r.slice(3) }));
-    this.base = unpack(d.base);
-    if (this.base.length < 15) return false;
+    // сохранённые данные могли устареть или испортиться — проверяем, прежде чем что-то менять
+    const okIdx = (a: unknown) => Array.isArray(a) && a.length > 0 && a.every((i) => Number.isInteger(i) && i >= 0 && i < FEATURE_DIM);
+    const choice = d.choice && okIdx(d.choice.ix) && okIdx(d.choice.iy) ? d.choice : DEFAULT_CHOICE;
+    const base = unpack(d.base);
+    if (base.length < 15) return false;
+    this.base = base;
     // в записях версии 1 подстройка могла быть испорчена слежением (2 декабря) — берём только калибровку
     this.tune = d.v === 2 ? unpack(d.tune ?? []) : [];
     this.adapt = d.v === 2 ? unpack(d.adapt ?? []) : [];
-    this.mode = d.mode;
-    this.choice = d.choice;
+    this.mode = d.mode === 'head' ? 'head' : 'eyes';
+    this.choice = choice;
     this.selection = d.selection;
     this.errors = d.v === 2 ? (d.errors ?? []).map((e) => e * Math.max(sx, sy)) : [];
     this.refit();

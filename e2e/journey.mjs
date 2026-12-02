@@ -67,7 +67,9 @@ async function setupFlow(label) {
   const quick = await page.evaluate(() => window.__session.quickCheck);
   check(sawDots > 0 && sawTrial, `${label}: точки${quick ? ' (короткая проверка ' + quick.errs.map(Math.round) + ' px)' : ''} и обвод кнопок`);
   const res = await page.evaluate(() => window.__session.followTrial ?? {});
-  check(Object.keys(res).length === 8, `${label}: обвод 8 целей: ${Object.entries(res).map(([k, v]) => `${k} ${v.own.toFixed(2)}`).join(', ')}`);
+  // повторный запуск с прошедшей проверкой — короткий обвод из 4 блоков
+  const want = quick ? 4 : 8;
+  check(Object.keys(res).length === want, `${label}: обвод ${want} целей: ${Object.entries(res).map(([k, v]) => `${k} ${v.own.toFixed(2)}`).join(', ')}`);
   return quick;
 }
 async function pickColor(side) {
@@ -183,6 +185,14 @@ check(!(await page.locator('#tile-pause').count()), 'на четвертях н�
 check((await followSel('#tile-back')) === 'back', '«Назад» с четвертей — к спокойной доске');
 await page.waitForTimeout(1300);
 check(await page.isVisible('#tile-go') && !(await page.locator('.sector').count()), 'снова спокойная доска и «Ходить»');
+// голова ушла от места настройки — выбор на паузе и крупная подсказка, куда вернуться
+await page.evaluate(() => { window.__headShift = 0.3; });
+await page.waitForTimeout(1500);
+check(await page.isVisible('.head-warn') && /вправо/.test(await page.locator('.head-warn').innerText()), '«Верните голову чуть вправо», выбор на паузе');
+await shot('08b-head-warn');
+await page.evaluate(() => { window.__headShift = 0; });
+await page.waitForTimeout(600);
+check(!(await page.isVisible('.head-warn')), 'голова на месте — подсказка исчезла');
 // «Вернуть ход»
 const h1 = (await st()).h;
 check(!(await page.locator('#tile-undo').count()), 'на спокойной доске только «Ходить» и «Пауза»');

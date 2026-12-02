@@ -27,7 +27,9 @@ export class OneEuro {
   constructor(public minCutoff = 1.0, public beta = 0.005, public dCutoff = 1.0) {}
 
   filter(v: number, tMs: number): number {
-    if (this.tPrev === null || tMs <= this.tPrev) {
+    // тот же кадр пришёл ещё раз — оставляем прежнее значение, без скачка
+    if (this.tPrev !== null && tMs === this.tPrev) return this.x.last() ?? v;
+    if (this.tPrev === null || tMs < this.tPrev) {
       this.tPrev = tMs;
       this.dx.filter(0, 1);
       return this.x.filter(v, 1);

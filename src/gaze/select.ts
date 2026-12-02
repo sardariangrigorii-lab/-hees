@@ -101,13 +101,23 @@ export interface Selection {
 }
 
 /** Ошибка по оси на каждой точке, когда эта точка исключена из обучения. */
+// точек много (карта по следованию за светом) — исключаем их группами, а не по одной:
+// иначе расчёт растёт квадратично и подвешивает страницу на секунды
+const MAX_FOLDS = 12;
+
 function lopoAxis(points: PointSamples[], idx: number[], lambda: number, axis: 'x' | 'y'): number[] {
-  return points.map((p, k) => {
-    const train = points.flatMap((q, j) => (j === k ? [] : q.samples));
+  const F = Math.min(points.length, MAX_FOLDS);
+  const err: number[] = new Array(points.length);
+  for (let fold = 0; fold < F; fold++) {
+    const train = points.flatMap((q, j) => (j % F === fold ? [] : q.samples));
     const a = fitAxis(train, idx, lambda, axis, false);
-    const preds = p.samples.map((s) => axisPredict(a, s.f));
-    return Math.abs(percentile(preds, 0.5) - (axis === 'x' ? p.x : p.y));
-  });
+    points.forEach((p, k) => {
+      if (k % F !== fold) return;
+      const preds = p.samples.map((s) => axisPredict(a, s.f));
+      err[k] = Math.abs(percentile(preds, 0.5) - (axis === 'x' ? p.x : p.y));
+    });
+  }
+  return err;
 }
 
 export function selectMap(points: PointSamples[], sets: number[][] = FEATURE_SETS): Selection {

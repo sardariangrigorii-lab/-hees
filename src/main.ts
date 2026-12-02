@@ -1,6 +1,7 @@
 // Точка входа: экраны настройки, калибровки, результатов, игры и проверки точности.
 
 import { arrangeFrames } from './gaze/arrange';
+import { headHintText, headOffset, headRefFrom, roomCheck, type HeadRef } from './gaze/headpos';
 import { Chess } from 'chess.js';
 import { Calibrator, MIN_POINTS, type PointRecording } from './gaze/calibrator';
 import { DwellSelector, type DwellFire } from './gaze/dwell';
@@ -336,7 +337,46 @@ async function showSetup() {
     };
     row.append(' ', full);
   }
+  // условия перед игрой: темно, свет сзади, лицо далеко или близко — предупреждение крупно (игру не держит)
+  const room = el('p', 'room-warn');
+  room.hidden = true;
+  s.insertBefore(room, hint);
+  const cv = document.createElement('canvas');
+  cv.width = 32;
+  cv.height = 24;
+  let roomAt = 0;
+  const luma = (d: Uint8ClampedArray, x0: number, y0: number, x1: number, y1: number) => {
+    let sum = 0, n = 0;
+    for (let y = Math.max(0, y0); y < Math.min(24, y1); y++) for (let x = Math.max(0, x0); x < Math.min(32, x1); x++) {
+      const i = (y * 32 + x) * 4;
+      sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      n++;
+    }
+    return n ? sum / n : 0;
+  };
+  const checkRoom = (feat: number[] | null) => {
+    const v = tracker?.video;
+    if (!v || !v.videoWidth || settings.mouse || params.has('synthetic')) return;
+    try {
+      const ctx = cv.getContext('2d', { willReadFrequently: true })!;
+      ctx.drawImage(v, 0, 0, 32, 24);
+      const d = ctx.getImageData(0, 0, 32, 24).data;
+      const frame = luma(d, 0, 0, 32, 24);
+      let face: number | null = null;
+      if (feat) {
+        const cx = Math.round(feat[11] * 32), cy = Math.round(feat[12] * 24);
+        face = luma(d, cx - 4, cy - 2, cx + 4, cy + 6);
+      }
+      const w = roomCheck({ frame, face, scale: feat ? feat[13] : null });
+      room.hidden = !w;
+      if (w) room.textContent = w;
+      sessionData.room = { frame: Math.round(frame), face: face === null ? null : Math.round(face), scale: feat ? +feat[13].toFixed(3) : null };
+    } catch {
+      /* кадр недоступен — без проверки */
+    }
+  };
   handler = (f) => {
+    if (f.t - roomAt > 500) { roomAt = f.t; checkRoom(f.status === 'ok' ? f.features : null); }
     diag.textContent = `Кадров в секунду: ${fps().toFixed(0)} · камера ${tracker.video.videoWidth}×${tracker.video.videoHeight}`;
     if (f.status === 'ok') {
       lastOkFrame = f.t;
@@ -430,7 +470,7 @@ function collect(minMs: number, maxMs: number, want: number): Promise<{ features
  */
 const EDGE_IDS = ['more', 'pause', 'back', 'confirm'];
 
-async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false): Promise<boolean> {
+async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false, quick = false): Promise<boolean> {
   dot.style.display = 'none';
   const layer = el('div', 'follow-trial');
   app.append(layer);
@@ -465,7 +505,10 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false): Pr
   const probe = new PursuitSelector({ periodMs: CIRCLE_MS });
   const recs: { t0: number; frames: { t: number; f: number[] | null; p: Point | null }[] }[] = [];
   const okBlocks: boolean[] = items.map(() => false);
-  let todo = items.map((_, i) => i);
+  // повторный запуск, когда пороги уже подобраны: хватает 4 блоков — по 2 четверти и 2 плитки накрест
+  const active = quick ? [0, 3, 4, 7] : items.map((_, i) => i);
+  items.forEach((it, i) => { if (!active.includes(i)) it.e.style.visibility = 'hidden'; });
+  let todo = [...active];
   // второй проход — только блоки, где слежение не засчиталось
   for (let pass = 0; pass < 2 && todo.length; pass++) {
   if (pass) {
@@ -477,7 +520,8 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false): Pr
     const it = items[i], tg = targets[i];
     for (const x of items) x.e.classList.toggle('dim', x !== it);
     // засчитано — свет останавливается, на блоке крупно «✓ Готово», блок притухает, следующий
-    const dur = Math.min(8000, Math.max(5000, (tg as { periodMs?: number }).periodMs ?? 5000));
+    // уверенное слежение засчитывается за 3,5 с, не дожидаясь полного круга света
+    const dur = 3500;
     const rec = { t0: performance.now(), frames: [] as { t: number; f: number[] | null; p: Point | null }[] };
     recs[i] = rec;
     {
@@ -514,9 +558,9 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false): Pr
           const d = probe.dot(tg, t);
           const r = it.e.getBoundingClientRect();
           light.style.transform = `translate(${d.x - r.left}px, ${d.y - r.top}px)${tg.shape === 'vline' || (tg.shape === 'rect' && onVerticalEdge(tg, probe.angle(tg, t))) ? ' rotate(90deg)' : ''}`;
-          if (followMs > 1500 && t - t0 >= dur) return resolve(true);
+          if (followMs > 1800 && t - t0 >= dur) return resolve(true);
           if (t - t0 > 40000) return resolve(false);
-          if (t - t0 > dur + 2000) msg.textContent = 'Свет едет дальше — просто следите за ним глазами';
+          if (t - t0 > dur + 4000) msg.textContent = 'Свет едет дальше — просто следите за ним глазами';
           requestAnimationFrame(step);
         };
         requestAnimationFrame(step);
@@ -529,7 +573,7 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false): Pr
       msg.textContent = ok ? '✓ Готово' : 'Этот блок пропускаем — дальше';
       const okEl = el('div', ok ? 'trial-ok' : 'trial-ok skip', ok ? '✓ Готово' : 'Дальше');
       it.e.append(okEl);
-      await sleep(1300);
+      await sleep(900);
       okEl.remove();
       it.e.classList.remove('picked', 'skipped');
       it.e.classList.add('done-trial');
@@ -540,6 +584,9 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false): Pr
   }
   const recognised = okBlocks.filter(Boolean).length;
   sessionData.followOk = recognised;
+  // где была голова, пока игрок обводил кнопки: во время игры по нему подсказка «Верните голову»
+  const ref = headRefFrom(recs.filter(Boolean).flatMap((r) => r.frames.map((x) => x.f).filter((v): v is number[] => !!v)));
+  if (ref && !settings.mouse) storage.set(HEADREF_KEY, JSON.stringify(ref));
   for (const x of items) x.e.classList.remove('dim', 'picked', 'done-trial');
   // карта: кадр ↔ где был свет чуть раньше (глаз догоняет свет примерно через 0,15 с)
   const LAG = 150;
@@ -547,6 +594,7 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false): Pr
   if (fit && !settings.mouse) {
     const pairs: { f: number[]; x: number; y: number }[] = [];
     recs.forEach((r, i) => {
+      if (!r) return;
       for (const fr of r.frames) {
         if (!fr.f || fr.t - r.t0 < 900) continue; // первые доли секунды взгляд ещё ищет свет
         const d = probe.dot(targets[i], fr.t - LAG);
@@ -568,14 +616,14 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false): Pr
   // точки взгляда по кадрам: заново через новую карту или те, что были (мышь, старая карта)
   const sm = new GazeSmoother(0.35, 0.002);
   const pts = recs.map((r) =>
-    r.frames.map((fr) => {
+    (r?.frames ?? []).map((fr) => {
       if (fitted && fr.f) return { t: fr.t, p: sm.push(calibrator.predict(fr.f)!, fr.t) as Point | null };
       return { t: fr.t, p: fr.p };
     }),
   );
   const res: Record<string, { own: number; other: number }> = {};
   const errs: number[] = [];
-  for (let i = 0; i < items.length; i++) {
+  for (const i of active) {
     const it = items[i], r = recs[i];
     // все цели группы «движутся» для подсчёта, светилась только одна — так видно, не спутает ли игра её с другими
     const sel = new PursuitSelector({ periodMs: CIRCLE_MS, windowMs: 3000, minScore: 2, edgeMin: 2 });
@@ -607,7 +655,7 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false): Pr
     sessionData.followFit = { ok: true, errs: errs.map(Math.round) };
   }
   // настройка засчитана, только если игра узнала слежение почти на всех блоках
-  if (recognised < items.length - 2) {
+  if (recognised < active.length - (quick ? 1 : 2)) {
     saveProf();
     return false;
   }
@@ -631,10 +679,10 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false): Pr
 async function runFollowSetup() {
   const { dot, note } = calibScreen();
   smoother.reset();
-  calibrator.mode = 'eyes';
   // карта взгляда — по точкам, как было, когда четверти выбирались хорошо:
-  // сохранённая с прошлого раза — проверка по 2 точкам, иначе 9 точек
-  let mapped = calibrator.ready;
+  // сохранённая с прошлого раза — проверка по 2 точкам, иначе 9 точек (карта для головы не подходит)
+  let mapped = calibrator.ready && calibrator.mode === 'eyes';
+  calibrator.mode = 'eyes';
   if (mapped) {
     note.textContent = 'Короткая проверка — посмотрите на 2 точки.';
     await sleep(1500);
@@ -657,7 +705,7 @@ async function runFollowSetup() {
       calibrator.setValidationErrors(pointErrors(await recordPoints(QUICK_POINTS, dot, note)));
       saveCalibration();
     } catch {
-      return runCalibration(); // глаз почти не было видно — там подробная подсказка и повтор
+      return restAndRetry('Глаза было плохо видно'); // отдых и повтор той же настройки (только глаза, потом выбор цвета)
     }
   }
   smoother.reset();
@@ -665,7 +713,8 @@ async function runFollowSetup() {
   note.textContent = 'Теперь по очереди засветится рамка вокруг кнопок. Просто ведите глазами за светом.';
   await sleep(2500);
   note.textContent = '';
-  if (!(await followTrial(dot, note, false))) return restAndRetry();
+  // карта и пороги уже есть и проверка прошла — короткий обвод из 4 блоков вместо 8
+  if (!(await followTrial(dot, note, false, mapped && !!profile.edgeTuned))) return restAndRetry();
   smoother.reset();
   if (!profile.sizeManual) {
     profile.size = chooseTileSize(calibrator.errorP80(), tilesGeometry(innerWidth, innerHeight, profile.side));
@@ -675,16 +724,25 @@ async function runFollowSetup() {
 }
 
 /** Слежение не распознаётся: отдых минуту и повтор настройки (помощник может повторить сразу). */
-async function restAndRetry() {
+let failedSetups = 0;
+async function restAndRetry(title = 'Слежение пока не распознаётся') {
+  failedSetups++;
   handler = null;
   cursorVisible = true;
   app.replaceChildren();
   const s = el('div', 'screen home light');
-  s.append(el('h1', '', 'Слежение пока не распознаётся'));
+  s.append(el('h1', '', title));
   const p = el('p', 'big', 'Отдохните минуту: закройте глаза или посмотрите вдаль. Потом попробуем ещё раз.');
   const left = el('p', 'big digits', '60');
   const now = el('button', 'help', 'Повторить сейчас');
   s.append(p, left, now);
+  // после двух неудач помощник может начать игру и так: пороги слежения подстраиваются во время игры
+  let skip = false;
+  if (failedSetups >= 2) {
+    const anyway = el('button', 'help', 'Играть всё равно');
+    anyway.onclick = () => { skip = true; go = true; };
+    s.append(' ', anyway);
+  }
   app.append(s);
   let go = false;
   now.onclick = () => { go = true; };
@@ -692,6 +750,7 @@ async function restAndRetry() {
     left.textContent = String(k);
     await sleep(1000);
   }
+  if (skip) return chooseColor(true);
   runFollowSetup();
 }
 
@@ -791,9 +850,12 @@ function chooseColor(fresh = true) {
           return;
         }
         pursuitHalves('<b>Начать новую партию?</b>', ['Нет, продолжить', 'вернуться к партии'], ['Да, новая', 'эта партия закончится'], (ans) => {
-          if (ans === 'left') return chooseColor(true);
-          storage.set(SAVE_KEY, '');
-          chooseColor(false);
+          if (ans === 'left') {
+            tilesSession = null;
+            countdown().then(showGame);
+            return;
+          }
+          chooseColor(false); // сохранение стирается только после подтверждения цвета
         });
       });
     }
@@ -883,6 +945,11 @@ function missedPoints(points: [number, number][], recs: PointRecording[]): strin
 
 // ---------- сохранённая калибровка и быстрая подстройка ----------
 const CALIB_KEY = 'chess-gaze-calibration';
+/** где была голова при настройке — по нему подсказка «Верните голову» */
+const HEADREF_KEY = 'chess-gaze-headref';
+function loadHeadRef(): HeadRef | null {
+  try { const r = JSON.parse(storage.get(HEADREF_KEY) ?? 'null'); return r && r.s > 0 ? r : null; } catch { return null; }
+}
 
 function saveCalibration() {
   if (!calibrator.ready || settings.mouse) return;
@@ -1211,14 +1278,19 @@ function halvesScreen(summaryHtml: string, left: [string, string], right: [strin
   gt.sel.opts.dwellMs = Math.max(dwellMs(), 1500);
   gt.sel.opts.snapPx = 60;
   gt.set(new Map([['left', a], ['right', b]]));
-  a.onclick = () => onPick('left');
-  b.onclick = () => onPick('right');
+  // один выбор: двойной щелчок или взгляд сразу после щелчка не запускают действие дважды
+  let picked = false;
+  const pick = (side: 'left' | 'right') => {
+    if (picked) return;
+    picked = true;
+    handler = null;
+    onPick(side);
+  };
+  a.onclick = () => pick('left');
+  b.onclick = () => pick('right');
   handler = (s) => {
     const f = gt.step(s);
-    if (f) {
-      handler = null;
-      onPick(f.id as 'left' | 'right');
-    }
+    if (f) pick(f.id as 'left' | 'right');
   };
 }
 
@@ -1392,6 +1464,10 @@ interface TilesSession {
   flow: TileFlow;
   botLine: string;
   confirmLine: string;
+  /** фокус клавиатуры, который надо вернуть после перестройки экрана */
+  focusId?: string | null;
+  /** итог законченной партии уже записан в историю */
+  overRecorded?: boolean;
   botArrow: { from: string; to: string } | null;
   coachLine: string;
   wasOver: boolean;
@@ -1501,6 +1577,16 @@ function showTilesGame() {
   const grid = el('div', 'tiles-grid');
   const navRow = el('div', 'tiles-nav');
   side.append(status, grid, navRow);
+  // голова ушла от места настройки: выбор на паузе, крупно — куда вернуться; в углу — маленькая рамка с лицом
+  const headRef = profile.select === 'pursuit' ? loadHeadRef() : null;
+  const headWarn = el('div', 'head-warn');
+  headWarn.hidden = true;
+  const headMini = el('div', 'head-mini');
+  const headDot = el('div', 'head-dot');
+  headMini.append(el('div', 'head-box'), headDot);
+  headMini.hidden = !headRef;
+  let headBadSince: number | null = null;
+  let headBad = false;
   const banner = el('div', 'banner', '');
   banner.hidden = true;
   const EDGE_TEXT: Record<string, string> = {
@@ -1532,7 +1618,7 @@ function showTilesGame() {
     clearTimeout(flashTimer);
     flashTimer = window.setTimeout(() => (flash.hidden = true), 1200);
   };
-  root.append(viewport, side, backZone, banner, edgeTop, edgeLeft, edgeRight, edgeBottom, flash);
+  root.append(viewport, side, backZone, banner, headWarn, headMini, edgeTop, edgeLeft, edgeRight, edgeBottom, flash);
   app.append(root);
 
   const gt = new GazeTargets();
@@ -1568,6 +1654,7 @@ function showTilesGame() {
   let purEls: { id: string; el: HTMLElement; dot: HTMLElement; phase: number; dir: number; edge: boolean; periodMs?: number }[] = [];
   let lastPurLog = 0;
   let purPending = false;
+  let lastIdsKey = '';
   (window as any).__pur = pur;
   /** признаки глаз за последние 2 с — для подстройки калибровки по уверенному слежению */
   let featBuf: { t: number; f: number[] }[] = [];
@@ -1822,16 +1909,19 @@ function showTilesGame() {
   }
 
   function render(force = true) {
+    if (gen !== T.gen) return; // поздний ответ бота или разбора — этот экран уже закрыт
     labels();
     syncBig(flow, ctl);
+    // если игрок выбирает с клавиатуры, фокус после перерисовки остаётся на плитках
+    const kbd = (document.activeElement instanceof HTMLElement && (document.activeElement.classList.contains('tile') || document.activeElement.classList.contains('sector')) ? document.activeElement.id : null) ?? T.focusId ?? null;
+    T.focusId = null;
     // доска должна стать больше или меньше — перестраиваем экран (партия и шаг сохраняются)
     flow.tiles();
     if (`${flow.big}|${flow.big && flow.pickingSector}|${ctl.player}|${halvingNow()}` !== layoutKey) {
       handler = null;
+      T.focusId = kbd; // вернуть фокус на новом экране
       return showTilesGame();
     }
-    // если игрок выбирает с клавиатуры, фокус после перерисовки остаётся на плитках
-    const kbd = document.activeElement instanceof HTMLElement && (document.activeElement.classList.contains('tile') || document.activeElement.classList.contains('sector')) ? document.activeElement.id : null;
     const { options, nav } = flow.tiles();
     grid.replaceChildren();
     navRow.replaceChildren();
@@ -1878,8 +1968,11 @@ function showTilesGame() {
       }
     }
     // полоски света: у каждой цели своя фаза
+    // тот же набор целей (например, пришёл только разбор хода) — слежение не начинается заново
+    const idsKey = [...map.keys()].join('|');
+    if (force || idsKey !== lastIdsKey) pur.reset();
+    lastIdsKey = idsKey;
     purEls = [];
-    pur.reset();
     for (const e of [edgeTop, edgeLeft, edgeRight, edgeBottom]) e.querySelector('.pdot')?.remove();
     flow.edges = false;
     if (pursuitOn) {
@@ -1932,6 +2025,7 @@ function showTilesGame() {
     }
     status.append(el('div', 'tiles-step', step), el('small', '', help));
     status.classList.toggle('confirming', pursuitOn && ctl.phase === 'confirm');
+    if (headRef) status.append(headMini); // рамка с лицом — в углу подсказки, не над плитками
     gt.set(map, force);
     lastFocus = null;
     highlight(null);
@@ -1946,7 +2040,12 @@ function showTilesGame() {
       T.wasOver = true;
       const g = ctl.game;
       const result = g.isCheckmate() ? (g.turn() !== ctl.player ? 'win' : 'loss') : 'draw';
+      const nAtOver = g.history().length;
+      T.overRecorded = false;
       const record = () => {
+        // ход успели вернуть или начали новую партию — итог не записываем
+        if (ctl.phase !== 'over' || ctl.game.history().length !== nAtOver || T.overRecorded) return;
+        T.overRecorded = true;
         addGame({
           date: new Date().toISOString(),
           result,
@@ -1990,7 +2089,7 @@ function showTilesGame() {
     if (id === 'back') pending = pending.slice(0, -2); // «Назад» и ошибочный выбор перед ним не учим
     // партия, прерванная посреди игры, тоже попадает в историю
     if (id === 'new-yes' && ctl.game.history().length) addGame({ date: new Date().toISOString(), result: 'stopped', moves: Math.ceil(ctl.game.history().length / 2), level: botLevel() });
-    if (id === 'undo' && ctl.phase === 'over') removeLastGame();
+    if (id === 'undo' && ctl.phase === 'over' && T.overRecorded) { removeLastGame(); T.overRecorded = false; }
     const before = ctl.phase === 'confirm' ? { fen: ctl.game.fen(), from: ctl.selected!, to: ctl.dest!, promotion: ctl.promotion ?? undefined } : null;
     // новая партия: сначала выбор «Белыми / Чёрными»
     if (id === 'new-yes' || (id === 'new' && ctl.phase === 'over')) {
@@ -2248,11 +2347,31 @@ function showTilesGame() {
     if (pursuitOn) {
       fire = null;
       if (s.features) featBuf.push({ t: s.t, f: s.features });
+      if (headRef && s.features) {
+        const o = headOffset(s.features, headRef);
+        // рамка в углу: точка — где лицо относительно места настройки (зеркально, как в зеркале)
+        headDot.style.transform = `translate(${Math.max(-1, Math.min(1, -o.dx / 0.24)) * 26}px, ${Math.max(-1, Math.min(1, o.dy / 0.24)) * 18}px)`;
+        headMini.classList.toggle('bad', !o.ok);
+        if (o.ok) headBadSince = null;
+        else headBadSince ??= s.t;
+        // голова долго не возвращается (сдвинули кресло или камеру) — новое место становится опорным
+        if (headBadSince !== null && s.t - headBadSince > 8000) {
+          const fr = featBuf.filter((b) => b.t > s.t - 1500).map((b) => b.f);
+          const nr = headRefFrom(fr.length >= 20 ? fr : [...fr, ...Array(20).fill(s.features)]);
+          if (nr) { Object.assign(headRef, nr); storage.set(HEADREF_KEY, JSON.stringify(nr)); }
+          headBadSince = null;
+        }
+        const bad = headBadSince !== null && s.t - headBadSince > 800;
+        if (bad && o.hint) {
+          headWarn.replaceChildren(el('div', 'head-arrow', o.hint === 'ближе' || o.hint === 'дальше' ? '↕' : o.hint), el('div', '', headHintText(o.hint)), el('small', '', 'Пока выбор на паузе'));
+        }
+        if (bad !== headBad) { headBad = bad; headWarn.hidden = !bad; }
+      }
       while (featBuf.length && featBuf[0].t < s.t - 2000) featBuf.shift();
       const tgs = purTargets();
       pur.setTargets(tgs);
       // короткие потери глаз (моргание, взгляд вниз) не сбрасывают слежение — это делает сам pur.update после 1,5 с
-      purFire = pur.update(s.t, s.point);
+      purFire = pur.update(s.t, headBad ? null : s.point); // голова ушла — выбор на паузе
       for (const p of purEls) {
         const pr = purFire === p.id ? 1 : pur.progress(p.id, s.t);
         p.el.classList.toggle('dwelling', pr > 0.03);
@@ -2365,7 +2484,7 @@ function showTilesGame() {
     }
     // выбор медленным морганием: плитка должна быть выделена хотя бы полсекунды до моргания
     // при слежении за точкой: закрыть глаза на секунду в шаге «Сделать ход?» — подтвердить
-    if (profile.blink && pursuitOn && ctl.phase === 'confirm') {
+    if (profile.blink && pursuitOn && ctl.phase === 'confirm' && !headBad && !purPending) {
       if (s.status === 'blink') blinkStart ??= s.t;
       else if (blinkStart !== null) {
         const dur = s.t - blinkStart;

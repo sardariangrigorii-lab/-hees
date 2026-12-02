@@ -129,6 +129,8 @@ export class TileFlow {
   restart() {
     this.armed = false;
     this.promoStage = 0;
+    this.narrowMap.clear(); // после хода, отмены или новой партии деление начинается заново
+    this.halfGroups = [];
     this.lookAt = null;
     this.sector = null;
     this.destSector = null;
@@ -333,7 +335,7 @@ export class TileFlow {
       const out: Tile[] = [{ id: 'new', label: 'Новая партия', squares: [], primary: true }];
       out.push({ id: 'color', label: 'Играть за', sub: this.labels.color, squares: [] });
       if (this.offerLevelUp) out.push({ id: 'level-up', label: 'Бот сильнее', sub: 'и новая партия', squares: [] });
-      if (this.ctl.game.history().length) out.push({ id: 'undo', label: 'Вернуть ход', sub: 'продолжить партию', squares: [] });
+      if (this.ctl.canUndo()) out.push({ id: 'undo', label: 'Вернуть ход', sub: 'продолжить партию', squares: [] });
       return out;
     }
     if (ph !== 'piece') return [];
@@ -401,7 +403,7 @@ export class TileFlow {
     }
     const L = this.labels;
     const out: Tile[] = [];
-    if (this.ctl.game.history().length) out.push({ id: 'undo', label: 'Вернуть ход', sub: 'свой и ответ соперника', squares: [] });
+    if (this.ctl.canUndo()) out.push({ id: 'undo', label: 'Вернуть ход', sub: 'свой и ответ соперника', squares: [] });
     out.push(
       { id: 'color', label: 'Играть за', sub: L.color, squares: [] },
       { id: 'level', label: 'Сила бота', sub: L.level, squares: [] },
@@ -468,13 +470,13 @@ export class TileFlow {
       const t = (p: string, primary = false): Tile => ({ id: `promo:${p}`, label: NAME[p], glyph: p, squares: this.ctl.dest ? [this.ctl.dest] : [], primary });
       const more = (sub: string): Tile => ({ id: 'promo:more', label: 'Другая фигура', sub, squares: [] });
       const items = this.promoStage === 0 ? [t('q', true), more('конь, ладья или слон')] : this.promoStage === 1 ? [t('n'), more('ладья или слон')] : [t('r'), t('b')];
-      return { items, reserved: [{ ...back, sub: this.promoStage ? 'к ферзю' : 'другая клетка', wide: true }] };
+      return { items, reserved: [{ ...back, sub: this.promoStage === 0 ? 'другая клетка' : this.promoStage === 1 ? 'к ферзю' : 'к коню', wide: true }] };
     }
     if (ph === 'over' && this.twoPer) {
       // конец партии: не больше 3 целей
       const out: Tile[] = [{ id: 'new', label: 'Новая партия', sub: this.offerLevelUp ? 'бот тот же' : '', squares: [], primary: true }];
       out.push(this.offerLevelUp ? { id: 'level-up', label: 'Бот сильнее', sub: 'и новая партия', squares: [] } : { id: 'color', label: 'Играть за', sub: this.labels.color, squares: [] });
-      return { items: out, reserved: this.ctl.game.history().length ? [{ id: 'undo', label: 'Вернуть ход', sub: 'продолжить партию', squares: [], wide: true }] : [] };
+      return { items: out, reserved: this.ctl.canUndo() ? [{ id: 'undo', label: 'Вернуть ход', sub: 'продолжить партию', squares: [], wide: true }] : [] };
     }
     if (ph === 'paused' || ph === 'over' || ph === 'promo') return { items: this.options(), reserved: [] };
     if (ph !== 'piece') return { items: [], reserved: [] };
@@ -500,12 +502,18 @@ export class TileFlow {
   }
 
   /** стек сужений: какие варианты остались после выбора половин (сбрасывается при смене шага) */
-  private narrow: { key: string; ids: string[][] } = { key: '', ids: [] };
+  /** деление пополам: свой стек выборов на каждом шаге (фигуры, клетки), чтобы «Назад» шёл по одному уровню */
+  private narrowMap = new Map<string, string[][]>();
+  private get narrow(): { ids: string[][] } {
+    const k = this.narrowKey();
+    let ids = this.narrowMap.get(k);
+    if (!ids) this.narrowMap.set(k, (ids = []));
+    return { ids };
+  }
   private narrowKey() {
     return `${this.step}|${this.sector}|${this.from}|${this.destSector}|${this.ctl.game.history().length}`;
   }
   private narrowed(): string[] | null {
-    if (this.narrow.key !== this.narrowKey()) this.narrow = { key: this.narrowKey(), ids: [] };
     return this.narrow.ids[this.narrow.ids.length - 1] ?? null;
   }
   private halfGroups: Tile[][] = [];
@@ -763,6 +771,14 @@ export class TileFlow {
     }
     if (ph === 'promo' && this.promoStage > 0) {
       this.promoStage--;
+      return { moved: false };
+    }
+    if (ph === 'confirm' && this.ctl.promotion) {
+      // ход с превращением: «Назад» — к выбору фигуры превращения, клетка остаётся
+      const p = this.ctl.promotion;
+      this.ctl.promotion = null;
+      (this.ctl as unknown as { phase: string }).phase = 'promo';
+      this.promoStage = p === 'q' ? 0 : p === 'n' ? 1 : 2;
       return { moved: false };
     }
     if (ph === 'confirm' || ph === 'promo') {

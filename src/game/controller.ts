@@ -209,7 +209,8 @@ export class GameController {
 
   /** Можно ли вернуть свой последний ход (вместе с ответом бота). */
   canUndo(): boolean {
-    return this.game.history().length > 0 && (this.phase === 'paused' || this.phase === 'over' || this.phase === 'piece');
+    // есть что возвращать, только если игрок уже сам ходил (за чёрных первым ходит бот)
+    return this.game.history().length >= (this.firstMover() === this.player ? 1 : 2) && (this.phase === 'paused' || this.phase === 'over' || this.phase === 'piece');
   }
 
   /** Вернуть свой последний ход: снимается ответ чёрных и ход белых. Партия продолжается с хода белых. */
@@ -229,8 +230,19 @@ export class GameController {
   }
 
   /** Применить ход бота. */
+  /** кто ходил первым в этой партии */
+  private firstMover(): 'w' | 'b' {
+    const h = this.game.history({ verbose: true });
+    return h.length ? h[0].color : this.game.turn();
+  }
+
   applyBotMove(m: { from: string; to: string; promotion?: string }) {
-    const r = this.game.move({ from: m.from, to: m.to, promotion: m.promotion });
+    let r;
+    try {
+      r = this.game.move({ from: m.from, to: m.to, promotion: m.promotion });
+    } catch {
+      return; // поздний ответ бота для уже другой позиции (после отмены хода) — пропускаем
+    }
     this.lastMove = { from: r.from, to: r.to };
     this.opts.save?.(this.game.pgn());
     this.afterPosition();

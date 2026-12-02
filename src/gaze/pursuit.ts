@@ -187,6 +187,11 @@ export class PursuitSelector {
     this.reset();
   }
 
+  /** Сколько длится провал слежения, который не сбрасывает набранное: у края дольше. */
+  private grace(): number {
+    return this.leader && this.targets.find((x) => x.id === this.leader)?.strict ? 2500 : 500;
+  }
+
   private holdFor(id: string): number {
     return this.targets.find((x) => x.id === id)?.strict ? this.opts.edgeHoldMs : this.opts.holdMs;
   }
@@ -239,13 +244,14 @@ export class PursuitSelector {
       const p1 = m(n - 6, n - 3), p2 = m(n - 3, n);
       if (Math.hypot(p2.x - p1.x, p2.y - p1.y) > this.opts.jumpPx) {
         this.buf = this.buf.slice(-3);
-        if (this.leader && t - this.lastOkT >= 500) this.leader = null;
+        if (this.leader && t - this.lastOkT >= this.grace()) this.leader = null;
       }
     }
     while (this.buf.length && this.buf[0].t < t - this.opts.windowMs) this.buf.shift();
     if (!this.targets.length || this.buf.length < 15 || t - this.buf[0].t < this.opts.windowMs * 0.8) {
       this.scores.clear();
-      this.leader = null;
+      // окно ещё короткое (после скачка взгляда) — набранное удержание живёт столько же, сколько при провале
+      if (!this.leader || t - this.lastOkT >= this.grace()) this.leader = null;
       return null;
     }
     const gx = this.buf.map((s) => s.x), gy = this.buf.map((s) => s.y);
@@ -332,13 +338,12 @@ export class PursuitSelector {
     if (!ok) {
       // короткий провал (поворот света, моргание) не сбрасывает набранное удержание
       // у края отсчёт долгий (3 с): провал до 2,5 с его не сбрасывает, а только приостанавливает
-      const grace = this.leader && this.targets.find((x) => x.id === this.leader)?.strict ? 2500 : 500;
-      if (this.leader && t - this.lastOkT < grace) return null;
+      if (this.leader && t - this.lastOkT < this.grace()) return null;
       this.leader = null;
       return null;
     }
-    // отсчёт края стоял, пока слежение не узнавалось, — время провала не засчитывается
-    if (strict && this.leader === top[0] && t - this.lastOkT > 200) this.leaderSince += t - this.lastOkT;
+    // отсчёт стоял, пока слежение не узнавалось, — время провала не засчитывается
+    if (this.leader === top[0] && t - this.lastOkT > (strict ? 200 : 150)) this.leaderSince += t - this.lastOkT;
     this.lastOkT = t;
     if (this.leader !== top[0]) {
       this.leader = top[0];

@@ -45,3 +45,16 @@ describe('arrangeFrames', () => {
     expect(performance.now() - t0).toBeLessThan(800);
   });
 });
+
+describe('arrangeFrames: крайние случаи', () => {
+  it('рамка нулевого размера не ломает план', () => {
+    const r = arrangeFrames([{ cx: 0, cy: 0, hw: 0, hh: 0 }, { cx: 10, cy: 10, hw: 0, hh: 0 }], 6000);
+    expect(r).toHaveLength(2);
+  });
+  it('много целей — план быстро и на все цели', () => {
+    const g = Array.from({ length: 9 }, (_, i) => ({ cx: 150 + (i % 4) * 300, cy: 150 + Math.floor(i / 4) * 250, hw: 120, hh: 90 }));
+    const t = Date.now();
+    expect(arrangeFrames(g, 6000)).toHaveLength(9);
+    expect(Date.now() - t).toBeLessThan(1000);
+  });
+});

@@ -96,6 +96,10 @@ export class TileFlow {
   sector: number | null = null;
   /** четверть доски, куда пойдёт фигура (когда ходов много) */
   destSector: number | null = null;
+  /** вероятные ходы (считает бот): показываются первыми плитками в крупном режиме */
+  likely: { from: string; to: string; promotion?: string }[] = [];
+  /** игрок выбрал «Другой ход» — вероятные ходы не показываем до следующего хода */
+  skipLikely = false;
   /** бот не ответил — показать «Повторить» */
   botFailed = false;
   /** какие шаги были пропущены, потому что вариант был один — чтобы «Назад» вёл куда надо */
@@ -118,6 +122,7 @@ export class TileFlow {
     this.lookAt = null;
     this.sector = null;
     this.destSector = null;
+    this.skipLikely = false;
     this.fromNear = false;
     this.type = this.from = null;
     this.page = 0;
@@ -207,11 +212,56 @@ export class TileFlow {
     return this.big && this.sectors().length > 0;
   }
 
+  /** Показываем ли сейчас вероятные ходы (шаг 1 крупного режима). */
+  get showingLikely(): boolean {
+    return this.big && this.ctl.phase === 'piece' && this.step === 'type' && this.likelyLegal().length > 0;
+  }
+
+  /** «Пауза» и «Назад» — полосками вдоль верхнего и нижнего края экрана (режим слежения). */
+  edges = false;
+  edgeTargets(): { pause: boolean; back: boolean } {
+    if (!this.edges || !this.big) return { pause: false, back: false };
+    const ph = this.ctl.phase;
+    const pause = ph === 'piece' || ph === 'confirm' || ph === 'promo' || (ph === 'bot' && this.botFailed);
+    let back = ph === 'confirm' || ph === 'promo';
+    if (ph === 'piece' && this.step !== 'type') back = !(this.skipped.type && (this.step === 'piece' || this.skipped.piece)) || this.destSector !== null;
+    return { pause, back };
+  }
+
+  /** Насколько хорош ход по мнению бота: 0 — лучший; ходы не из списка — в конце. */
+  private moveRank(from: string, to?: string): number {
+    const i = this.likely.findIndex((m) => m.from === from && (to === undefined || m.to === to));
+    return i < 0 ? 99 : i;
+  }
+
+  private likelyLegal() {
+    return this.likely.filter((m) => this.ctl.legalDests(m.from).includes(m.to));
+  }
+
+  /** Плитка вероятного хода: «Конь g1 → f3». */
+  private likelyTile(m: { from: string; to: string }, i: number): Tile {
+    const t = this.ctl.game.get(m.from as Square)!.type;
+    const cap = this.ctl.game.get(m.to as Square);
+    return {
+      id: `likely:${i}`,
+      label: `${NAME[t]} ${m.from} → ${m.to}`,
+      sub: cap ? `берёт: ${NAME[cap.type].toLowerCase()}` : i === 0 ? 'вероятный ход' : '',
+      glyph: t,
+      squares: [m.from, m.to],
+      arrow: { from: m.from, to: m.to },
+      star: this.showStar && i === 0,
+    };
+  }
+
   private sectorPieces(q: number): string[] {
     // фигуры перед пешками: ими ходят чаще, и их меньше листать
     const g = this.ctl.game;
+    // сначала фигура с лучшим ходом (по мнению бота), потом фигуры перед пешками
     const rank = (sq: string) => (g.get(sq as Square)!.type === 'p' ? 1 : 0);
-    return this.ctl.movablePieces().filter((s) => quadrantOf(s) === q).sort((a, b) => rank(a) - rank(b) || bySquare(a, b));
+    return this.ctl
+      .movablePieces()
+      .filter((s) => quadrantOf(s) === q)
+      .sort((a, b) => this.moveRank(a) - this.moveRank(b) || rank(a) - rank(b) || bySquare(a, b));
   }
 
   private pieceTile(sq: string): Tile {
@@ -303,7 +353,8 @@ export class TileFlow {
       let dests = this.ctl.legalDests(this.from);
       if (this.big && this.destSector !== null) dests = dests.filter((x) => quadrantOf(x) === this.destSector);
       else if (this.big && this.needDestSector(dests)) return []; // сначала четверть доски
-      const list = this.lookAt && dests.length > NEAR ? this.nearest(dests, NEAR) : dests.sort(bySquare);
+      const from = this.from;
+      const list = this.lookAt && dests.length > NEAR ? this.nearest(dests, NEAR) : this.big ? dests.sort((a, b) => this.moveRank(from, a) - this.moveRank(from, b) || bySquare(a, b)) : dests.sort(bySquare);
       return list
         .map((to) => ({ ...this.moveTile(this.from!, to), star: this.showStar && this.suggest?.from === this.from && this.suggest?.to === to }));
     }
@@ -377,15 +428,23 @@ export class TileFlow {
       const { selected, dest } = this.ctl;
       return {
         items: [{ id: 'confirm', label: 'Подтвердить', sub: `${selected}–${dest}`, squares: [selected!, dest!], arrow: { from: selected!, to: dest! }, primary: true, wide: true }],
-        reserved: [{ ...back, sub: 'другой ход' }, pause],
+        reserved: this.edges ? [] : [{ ...back, sub: 'другой ход' }, pause],
       };
     }
-    if (ph === 'bot') return { items: this.botFailed ? [{ id: 'retry-bot', label: 'Повторить', sub: 'ответ чёрных', squares: [], primary: true }] : [], reserved: this.botFailed ? [pause] : [] };
+    if (ph === 'bot') return { items: this.botFailed ? [{ id: 'retry-bot', label: 'Повторить', sub: 'ответ чёрных', squares: [], primary: true }] : [], reserved: this.botFailed && !this.edges ? [pause] : [] };
     if (ph === 'paused' && this.menu === 'main') return { items: this.menuOptions(), reserved: [{ id: 'resume', label: 'Продолжить', squares: [], primary: true }] };
     if (ph === 'paused' || ph === 'over' || ph === 'promo') return { items: this.options(), reserved: [] };
     if (ph !== 'piece') return { items: [], reserved: [] };
-    if (this.step === 'type') return { items: [], reserved: [pause] };
+    const undo: Tile = { id: 'undo', label: 'Вернуть ход', sub: 'свой и ответ чёрных', squares: [] };
+    const canUndo = this.ctl.game.history().length >= 2;
+    if (this.step === 'type') {
+      // на доске — четверти; справа — лучшие ходы одним выбором и «Вернуть ход»
+      const reserved = [...(canUndo ? [undo] : []), ...(this.edges ? [] : [pause])];
+      const cap = Math.max(0, (this.perPage === 1 ? 2 : this.edges ? 2 : 4) - reserved.length);
+      return { items: this.likelyLegal().slice(0, cap).map((m, i) => this.likelyTile(m, i)), reserved };
+    }
     const canBack = !(this.skipped.type && (this.step === 'piece' || this.skipped.piece));
+    if (this.edges) return { items: this.options(), reserved: [] };
     return { items: this.options(), reserved: canBack ? [back] : [pause] };
   }
 
@@ -506,6 +565,23 @@ export class TileFlow {
         this.skipped.piece = false;
         this.autoAdvance();
         return { moved: false };
+      case 'other':
+        this.skipLikely = true;
+        this.page = 0;
+        return { moved: false };
+      case 'likely': {
+        const m = this.likelyLegal()[Number(val)];
+        if (!m) return { moved: false };
+        this.from = m.from;
+        this.type = this.ctl.game.get(m.from as Square)?.type ?? null;
+        this.step = 'move';
+        this.skipLikely = true; // «Назад» — к ходам этой фигуры
+        this.skipped = { type: false, piece: false };
+        this.sector = quadrantOf(m.from);
+        this.ctl.activate(`sq:${m.from}`);
+        this.ctl.activate(`sq:${m.to}`);
+        return { moved: false };
+      }
       case 'all':
         this.lookAt = null;
         this.page = 0;

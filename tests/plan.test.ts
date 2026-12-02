@@ -324,3 +324,55 @@ describe('крупный режим: доска по четвертям, пли�
     }
   });
 });
+
+describe('вероятные ходы и «Вернуть ход» на виду', () => {
+  const mk = (pgn?: string, edges = true) => {
+    const m = make(pgn);
+    m.flow.big = true;
+    m.flow.perPage = 4;
+    m.flow.edges = edges;
+    return m;
+  };
+  it('на доске четверти, справа 2 лучших хода; выбор хода — сразу подтверждение на весь блок', () => {
+    const { ctl, flow } = mk();
+    flow.likely = [{ from: 'e2', to: 'e4' }, { from: 'g1', to: 'f3' }, { from: 'd2', to: 'd4' }];
+    flow.restart();
+    expect(ids(flow)).toEqual(['likely:0', 'likely:1']);
+    expect(flow.pickingSector).toBe(true);
+    expect(flow.edgeTargets()).toEqual({ pause: true, back: false });
+    flow.activate('likely:1');
+    expect(ctl.phase).toBe('confirm');
+    expect(ids(flow)).toEqual(['confirm']);
+    expect(flow.edgeTargets()).toEqual({ pause: true, back: true });
+    flow.activate('back');
+    expect(flow.from).toBe('g1');
+    expect(ids(flow)).toContain('move:f3');
+  });
+  it('в четверти первой идёт фигура с лучшим ходом, и её лучший ход — первым', () => {
+    const { flow } = mk();
+    flow.likely = [{ from: 'f2', to: 'f4' }, { from: 'g1', to: 'h3' }];
+    flow.restart();
+    flow.activate('sector:3');
+    expect(ids(flow)[0]).toBe('piece:f2');
+    expect(ids(flow)[1]).toBe('piece:g1');
+    flow.activate('piece:g1');
+    expect(ids(flow)[0]).toBe('move:h3');
+  });
+  it('после ответа чёрных видна «Вернуть ход»', () => {
+    const { ctl, flow } = mk('1. e4 e5');
+    flow.likely = [{ from: 'g1', to: 'f3' }, { from: 'd2', to: 'd4' }];
+    flow.restart();
+    expect(ids(flow)).toEqual(['likely:0', 'undo']);
+    flow.activate('undo');
+    expect(ctl.game.history().length).toBe(0);
+  });
+  it('без полосок по краям «Назад» и «Пауза» — плитками, как раньше', () => {
+    const { ctl, flow } = mk(undefined, false);
+    flow.restart();
+    flow.activate('sector:3');
+    flow.activate('piece:g1');
+    flow.activate('move:f3');
+    expect(ctl.phase).toBe('confirm');
+    expect(ids(flow)).toEqual(['confirm', 'back', 'pause']);
+  });
+});

@@ -225,8 +225,25 @@ textarea.report-text { display: block; width: min(90vw, 640px); height: 90px; ma
 .tile.wide { grid-column: 1 / -1; }
 .tiles-grid[data-size="4"], .tiles-grid[data-size="1"] { flex: 1; }
 
-/* «следить за светом»: по рамке каждой цели медленно идёт мягкая полоска */
-.pdot { position: absolute; left: 0; top: 0; width: 64px; height: 10px; margin: -5px 0 0 -32px; border-radius: 5px;
-  background: rgba(255, 220, 120, .9); box-shadow: 0 0 0 2px rgba(17, 20, 26, .55), 0 0 14px 4px rgba(255, 207, 74, .45); pointer-events: none; z-index: 4; will-change: transform; }
-.frozen .pdot { opacity: .25; }
-.tile.focus .pdot, .sector.focus .pdot { background: #fff3c4; }
+/* «следить за светом»: по рамке каждой цели идёт бледная полоска.
+   Спокойная скорость ~6–8°/с (глаза плавно следят до ~30°/с), без насыщенного жёлтого и без свечения:
+   светлая полупрозрачная с тонкой тёмной каймой — видна и на светлых, и на тёмных клетках, но не «кричит».
+   Когда игра видит, что вы следите за одной целью, остальные полоски почти гаснут. */
+.pdot { position: absolute; left: 0; top: 0; width: 48px; height: 6px; margin: -3px 0 0 -24px; border-radius: 3px;
+  background: rgba(255, 255, 255, .42); box-shadow: 0 0 0 1px rgba(0, 0, 0, .22); pointer-events: none; z-index: 4;
+  will-change: transform; transition: opacity .3s; }
+.frozen .pdot { opacity: .2; }
+.game.tracking .pdot { opacity: .15; }
+.game.tracking .following .pdot { opacity: 1; background: rgba(255, 255, 255, .7); }
+/* «Пауза» и «Назад» — полосы вдоль верхнего и нижнего края экрана */
+.edge { position: fixed; left: 0; right: 0; height: 40px; z-index: 5; display: flex; align-items: center; justify-content: center;
+  background: rgba(255, 255, 255, .03); transition: background-color .25s; }
+.edge-top { top: 0; }
+.edge-bottom { bottom: 0; }
+.edge-label { font-size: 15px; color: #8d96a5; pointer-events: none; }
+.edge.following { background: rgba(110, 200, 140, .3); }
+.edge.picked { background: #155a35; }
+.edge.dwelling::after { display: none; }
+.tile.following, .sector.following { background: rgba(110, 200, 140, .35); box-shadow: inset 0 0 0 4px rgba(140, 220, 160, .9); }
+.tile.primary.following { background: #3c9a68; }
+.tile.picked, .sector.picked { background: #155a35 !important; box-shadow: inset 0 0 0 6px #0d3d23; }

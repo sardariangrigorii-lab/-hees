@@ -916,6 +916,10 @@ function askBotMove(fen: string, timeMs?: number): Promise<{ from: string; to: s
   return botRequest({ fen, level: timeMs ? 2 : botLevel(), timeMs }, (d) => d.move);
 }
 
+function askTopMoves(fen: string, n = 3): Promise<{ from: string; to: string; promotion?: string }[] | null> {
+  return botRequest({ kind: 'top', fen, n }, (d) => d.top, 8000);
+}
+
 function askAnalysis(fen: string, played: { from: string; to: string; promotion?: string }): Promise<Analysis | null> {
   return botRequest({ kind: 'analyse', fen, played }, (d) => d.analysis);
 }
@@ -988,7 +992,11 @@ function showTilesGame() {
   app.replaceChildren();
   // крупный режим: пока выбирают четверть, доска большая; когда выбирают плитками — доска меньше, плитки крупнее
   const layoutKey = `${flow.big}|${flow.big && flow.pickingSector}`;
-  const G = tilesGeometry(innerWidth, innerHeight, profile.side, !flow.big ? 0.44 : flow.pickingSector ? 0.55 : 0.34);
+  // при слежении «Пауза» и «Назад» — полоски вдоль верхнего и нижнего края экрана, для них место по краям
+  const EDGE = profile.select === 'pursuit' ? 48 : 0;
+  const G = tilesGeometry(innerWidth, innerHeight - 2 * EDGE, profile.side, !flow.big ? 0.44 : flow.pickingSector ? 0.55 : 0.34);
+  G.boardY += EDGE;
+  G.sideY += EDGE;
   const S = G.S;
   const root = el('div', 'game');
   const viewport = el('div', 'viewport');
@@ -1008,7 +1016,14 @@ function showTilesGame() {
   side.append(status, grid, navRow);
   const banner = el('div', 'banner', '');
   banner.hidden = true;
-  root.append(viewport, side, banner);
+  const edgeTop = el('div', 'edge edge-top');
+  edgeTop.id = 'edge-pause';
+  edgeTop.append(el('div', 'edge-label', 'Пауза — следите за светом вдоль верхнего края'));
+  const edgeBottom = el('div', 'edge edge-bottom');
+  edgeBottom.id = 'edge-back';
+  edgeBottom.append(el('div', 'edge-label', 'Назад — следите за светом вдоль нижнего края'));
+  edgeTop.hidden = edgeBottom.hidden = true;
+  root.append(viewport, side, banner, edgeTop, edgeBottom);
   app.append(root);
 
   const gt = new GazeTargets();
@@ -1024,10 +1039,26 @@ function showTilesGame() {
   const setDwell = () => (gt.sel.opts.dwellMs = pursuitOn ? 1e9 : dwellMs());
   setDwell();
   // спокойный темп: полоска света обходит рамку плитки за 4 с
-  const pur = new PursuitSelector({ periodMs: 4000, windowMs: 2800 });
+  const pur = new PursuitSelector({ periodMs: 4000, windowMs: 2800, minScore: profile.purMin, holdMs: profile.purHold });
+  // подстройка строгости: ошибочный выбор (сразу «Назад») — строже; долго не выходит выбрать — мягче
+  let lastPick: { id: string; t: number } | null = null;
+  let struggleSince = performance.now();
+  let struggleMax = 0;
+  const NAV_IDS = new Set(['back', 'undo', 'pause', 'resume', 'other', 'more', 'menu-main']);
+  function strictness(d: 1 | -1, why: string) {
+    profile.purMin = Math.min(0.9, Math.max(0.65, Math.round((profile.purMin + d * 0.03) * 100) / 100));
+    profile.purHold = Math.min(900, Math.max(400, profile.purHold + d * (d > 0 ? 100 : 50)));
+    pur.opts.minScore = profile.purMin;
+    pur.opts.holdMs = profile.purHold;
+    saveProf();
+    const log = ((sessionData.pursuit as unknown[]) ??= []);
+    log.push({ t: Math.round(performance.now()), adjust: why, min: profile.purMin, hold: profile.purHold });
+  }
   /** цели со светящейся полоской на рамке: элемент, полоска, фаза и направление */
-  let purEls: { id: string; el: HTMLElement; dot: HTMLElement; phase: number; dir: number }[] = [];
+  let purEls: { id: string; el: HTMLElement; dot: HTMLElement; phase: number; dir: number; edge: boolean }[] = [];
   let lastPurLog = 0;
+  let purPending = false;
+  (window as any).__pur = pur;
   /** признаки глаз за последние 2 с — для подстройки калибровки по уверенному слежению */
   let featBuf: { t: number; f: number[] }[] = [];
   // «Подтвердить» — самое долгое удержание: ход делается только по твёрдому решению
@@ -1126,7 +1157,10 @@ function showTilesGame() {
     if (profile.blink) help += ' Или моргните медленно, на секунду, чтобы выбрать выделенную плитку.';
     let step = '';
     const ph = ctl.phase;
-    if (ph === 'piece' && flow.big && flow.pickingSector) {
+    if (ph === 'piece' && flow.showingLikely) {
+      step = 'Шаг 1. Выберите четверть доски с фигурой — или сразу лучший ход справа.';
+      help = 'Справа — ходы, которые советует игра: выбрали — останется только подтвердить.' + (ctl.game.history().length >= 2 ? ' «Вернуть ход» — отменить свой ход и ответ чёрных.' : '');
+    } else if (ph === 'piece' && flow.big && flow.pickingSector) {
       step = flow.step === 'move' ? `Шаг 3. В какую часть доски пойдёт ${pieceName(flow.from)}?` : profile.select === 'pursuit' ? 'Шаг 1. Следите за полоской света на краю той четверти доски, где фигура.' : 'Шаг 1. Посмотрите на четверть доски, где фигура.';
       help = `Держите взгляд на четверти ${sec} с, пока не заполнится кольцо. Потом покажутся крупные плитки${flow.step === 'move' ? ' с клетками' : ' с фигурами'}.`;
       if (flow.step === 'move') help += ' «Назад» — выбрать другую фигуру.';
@@ -1182,9 +1216,11 @@ function showTilesGame() {
     } else step = ctl.message;
     if (profile.select === 'pursuit' && (ph === 'piece' || ph === 'confirm' || ph === 'paused' || ph === 'over' || ph === 'promo' || ph === 'bot')) {
       // выбор слежением: одна понятная фраза вместо «держите взгляд»
-      const what = ph === 'confirm' ? `Чтобы сделать ход — следите за полоской на «Подтвердить»${profile.blink ? ' или закройте глаза на секунду' : ''}; «Назад» — выбрать другой ход.` : '';
-      help = `Следите глазами за полоской света, которая медленно идёт по краю нужной плитки, пока не заполнится кольцо (около 3 секунд). ${what} Просто смотреть на доску можно сколько угодно — без слежения ничего не выбирается.`;
+      const before = help;
+      const what = ph === 'confirm' ? `Чтобы сделать ход — следите за светом на «Подтвердить»${profile.blink ? ' или закройте глаза на секунду' : ''}.` : '';
+      help = `Следите глазами за светом, который медленно идёт по краю нужной плитки, — она станет светло-зелёной, а при выборе тёмно-зелёной. ${what} «Пауза» — свет вдоль верхнего края экрана, «Назад» — вдоль нижнего.`;
       if (ph === 'bot' && !T.botFailed) help = 'Подождите несколько секунд.';
+      if (ph === 'piece' && flow.showingLikely) help = before + ' ' + help.split('. ')[0] + '.';
     }
     return { step, help };
   }
@@ -1194,6 +1230,10 @@ function showTilesGame() {
     return purEls.map((p) => {
       const r = p.el.getBoundingClientRect();
       // путь — по рамке плитки, чуть внутри края
+      if (p.edge) {
+        // туда-обратно у середины края, в своём темпе (2,4 с) — так не совпадает с плитками
+        return { id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'hline' as const, hw: Math.min(180, r.width / 4), hh: 0, dir: 1, phase: p.phase, strict: true, periodMs: 2400, rect: r, p };
+      }
       const inset = p.el.classList.contains('sector') ? 16 : 9;
       return {
         id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'rect' as const,
@@ -1263,9 +1303,12 @@ function showTilesGame() {
         tileById.set(id, { id, label: '', squares: sqs });
       }
     }
-    // кружащие точки: у каждой цели своя фаза
+    // полоски света: у каждой цели своя фаза
     purEls = [];
     pur.reset();
+    edgeTop.querySelector('.pdot')?.remove();
+    edgeBottom.querySelector('.pdot')?.remove();
+    flow.edges = pursuitOn;
     if (pursuitOn) {
       const ids = [...map.keys()];
       const ph = phases(ids.length);
@@ -1274,8 +1317,20 @@ function showTilesGame() {
         const dot = el('div', 'pdot'); // мягкая полоска света на рамке
         e.append(dot);
         // соседние цели — в разные стороны, так их движения не похожи друг на друга
-        purEls.push({ id, el: e, dot, phase: ph[i], dir: i % 2 ? -1 : 1 });
+        purEls.push({ id, el: e, dot, phase: ph[i], dir: i % 2 ? -1 : 1, edge: false });
       });
+      // «Пауза» вверху и «Назад» внизу: свет ходит туда-обратно в противофазе
+      const et = flow.edgeTargets();
+      edgeTop.hidden = !et.pause;
+      edgeBottom.hidden = !et.back;
+      for (const [on, id, e, phase] of [[et.pause, 'pause', edgeTop, 0], [et.back, 'back', edgeBottom, Math.PI]] as const) {
+        if (!on) continue;
+        const dot = el('div', 'pdot');
+        e.append(dot);
+        map.set(id, e);
+        tileById.set(id, { id, label: '', squares: [] });
+        purEls.push({ id, el: e, dot, phase, dir: 1, edge: true });
+      }
       placeDots(performance.now());
     }
     thinkSince = null; // новый экран: взгляд на доску считается заново
@@ -1482,18 +1537,25 @@ function showTilesGame() {
     T.botArrow = { from: last.from, to: last.to };
     flow.restart();
     if ((ctl.phase as string) === 'piece') maybeBreak();
+    // вероятные ходы считаются сразу, чтобы экран не перестраивался через секунду
+    await loadLikely();
     T.render();
-    askSuggestion();
   }
 
-  /** Совет для белых: бот быстро ищет хороший ход, плитки к нему отмечаются звёздочкой. */
-  async function askSuggestion() {
-    if (ctl.phase !== 'piece' || profile.hints === 'off') return;
+  /** Вероятные ходы (крупный режим) и совет со звёздочкой: бот быстро считает 3 лучших хода. */
+  async function loadLikely(): Promise<boolean> {
+    if (ctl.phase !== 'piece') return false;
     const fen = ctl.game.fen();
     flow.suggest = null;
-    const m = await askBotMove(fen, 1200);
-    if (m && ctl.game.fen() === fen) {
-      flow.suggest = { from: m.from, to: m.to };
+    flow.likely = [];
+    const top = await askTopMoves(fen, 8); // первые — плитками, остальные — порядок фигур и полей
+    if (!top || !top.length || ctl.game.fen() !== fen) return false;
+    flow.likely = top;
+    if (profile.hints !== 'off') flow.suggest = { from: top[0].from, to: top[0].to };
+    return true;
+  }
+  async function askSuggestion() {
+    if (await loadLikely()) {
       if (ctl.phase === 'piece') T.render(false); // те же плитки — не сбиваем уже набранное удержание
     }
   }
@@ -1571,8 +1633,15 @@ function showTilesGame() {
         p.el.classList.toggle('dwelling', pr > 0.03);
         p.el.style.setProperty('--p', pr.toFixed(3));
         p.el.classList.toggle('focus', pur.focused === p.id || purFire === p.id);
+        // светло-зелёный — игра видит, что вы следите за этой плиткой; тёмно-зелёный — выбрано
+        const b = pur.best;
+        p.el.classList.toggle('following', !purFire && !pur.frozen && !!b && b.id === p.id && b.score > 0.55);
+        if (purFire === p.id) p.el.classList.add('picked');
         p.el.classList.toggle('frozen', pur.frozen);
       }
+      // игра видит слежение за одной целью — остальные полоски почти гаснут
+      const bb = pur.best;
+      root.classList.toggle('tracking', !pur.frozen && !!bb && bb.score > 0.55);
       // подстройка калибровки по слежению выключена: точки слежения лежат только на плитках справа
       // и перевешивали всю карту взгляда — после нескольких ходов калибровка ломалась
       const tg = purFire && pur.lastPick && pur.lastPick.score > 0.9 ? tgs.find((x) => x.id === purFire) : null;
@@ -1621,9 +1690,36 @@ function showTilesGame() {
       highlight(f ? tileById.get(f) ?? null : null);
     }
     if (f) peak = Math.max(peak, pursuitOn ? pur.progress(f, s.t) : gt.sel.progress(f));
+    if (pursuitOn) {
+      const active = st !== 'lost' && st !== 'settling' && (ctl.phase === 'piece' || ctl.phase === 'confirm');
+      if (purFire) {
+        if ((purFire === 'back' || purFire === 'undo') && lastPick && !NAV_IDS.has(lastPick.id) && s.t - lastPick.t < 6000) strictness(1, 'ложный выбор');
+        lastPick = { id: purFire, t: s.t };
+        struggleSince = s.t;
+        struggleMax = 0;
+      } else if (!active) {
+        struggleSince = s.t;
+        struggleMax = 0;
+      } else {
+        struggleMax = Math.max(struggleMax, ...pur.scores.values(), 0);
+        // 20 с слежения почти дотягивают до порога, а выбора нет — делаем мягче
+        if (s.t - struggleSince > 20000) {
+          if (struggleMax > 0.55 && struggleMax < pur.opts.minScore) strictness(-1, 'долго не выбирается');
+          struggleSince = s.t;
+          struggleMax = 0;
+        }
+      }
+    }
     if (purFire) {
       peak = 0;
-      onActivate(purFire, null); // без тихой подстройки калибровки: место взгляда тут не главное
+      // выбранная плитка на мгновение тёмно-зелёная, потом следующий шаг
+      const id = purFire;
+      if (purPending) return;
+      purPending = true;
+      setTimeout(() => {
+        purPending = false;
+        if (gen === T.gen && root.isConnected && tileById.has(id)) onActivate(id, null);
+      }, 450);
       return;
     }
     // выбор медленным морганием: плитка должна быть выделена хотя бы полсекунды до моргания

@@ -10,7 +10,11 @@ export interface PursuitTarget {
   cy: number;
   r: number;
   /** путь: круг радиуса r или рамка цели (полуширина hw, полувысота hh) */
-  shape?: 'circle' | 'rect';
+  shape?: 'circle' | 'rect' | 'hline';
+  /** строгая цель (полоска у края экрана): порог выше и держать дольше, чтобы не сработала случайно */
+  strict?: boolean;
+  /** свой период (полоски у края ходят в другом темпе, чтобы не совпадать с плитками) */
+  periodMs?: number;
   hw?: number;
   hh?: number;
   /** направление: 1 — по часовой, -1 — против */
@@ -36,15 +40,15 @@ export interface PursuitOpts {
 export const PURSUIT_DEFAULTS: PursuitOpts = {
   periodMs: 2000,
   windowMs: 1600,
-  minScore: 0.8,
-  margin: 0.3,
+  minScore: 0.75,
+  margin: 0.25,
   holdMs: 500,
   minStdPx: 15,
   freezeMs: 1000,
 };
 
 /** Сдвиги по времени (взгляд сглажен и запаздывает): берём лучший. */
-const LAGS = [0, 80, 160, 240];
+const LAGS = [0, 80, 160, 240]; // больше нельзя: сдвиг по времени начнёт совпадать с фазой соседней цели
 
 export function pearson(a: number[], b: number[]): number {
   const n = a.length;
@@ -70,6 +74,11 @@ export function pearson(a: number[], b: number[]): number {
 /** Точка на пути цели при угле a (радианы, полный оборот — 2π). */
 export function pathPoint(tg: PursuitTarget, a: number): { x: number; y: number } {
   const u0 = ((tg.dir ?? 1) * a) / (2 * Math.PI);
+  if (tg.shape === 'hline') {
+    // туда и обратно вдоль края экрана
+    const u = ((u0 % 1) + 1) % 1;
+    return { x: tg.cx + (tg.hw ?? tg.r) * (u < 0.5 ? 4 * u - 1 : 3 - 4 * u), y: tg.cy };
+  }
   if (tg.shape !== 'rect') {
     const b = 2 * Math.PI * u0;
     return { x: tg.cx + tg.r * Math.cos(b), y: tg.cy + tg.r * Math.sin(b) };
@@ -118,9 +127,9 @@ export class PursuitSelector {
   }
 
   /** Угол точки цели в момент t. */
-  angle(target: { phase: number }, t: number): number {
+  angle(target: { phase: number; periodMs?: number }, t: number): number {
     const tt = (this.frozenAt ?? t) - this.clock0;
-    return target.phase + (2 * Math.PI * tt) / this.opts.periodMs;
+    return target.phase + (2 * Math.PI * tt) / (target.periodMs ?? this.opts.periodMs);
   }
 
   dot(target: PursuitTarget, t: number): { x: number; y: number } {
@@ -129,7 +138,7 @@ export class PursuitSelector {
 
   /** Где точка была в момент t прошлого окна (без учёта замирания, которое началось позже). */
   dotAt(target: PursuitTarget, t: number): { x: number; y: number } {
-    return pathPoint(target, target.phase + (2 * Math.PI * (t - this.clock0)) / this.opts.periodMs);
+    return pathPoint(target, target.phase + (2 * Math.PI * (t - this.clock0)) / (target.periodMs ?? this.opts.periodMs));
   }
 
   setTargets(list: PursuitTarget[]) {
@@ -161,7 +170,15 @@ export class PursuitSelector {
   /** Насколько набрано удержание лидера, 0..1. */
   progress(id: string, t: number): number {
     if (this.leader !== id) return 0;
-    return Math.min(1, (t - this.leaderSince) / this.opts.holdMs);
+    const strict = this.targets.find((x) => x.id === id)?.strict;
+    return Math.min(1, (t - this.leaderSince) / (this.opts.holdMs * (strict ? 1.6 : 1)));
+  }
+
+  /** Цель, на которую больше всего похоже движение взгляда (даже ниже порога), и её оценка. */
+  get best(): { id: string; score: number } | null {
+    let b: { id: string; score: number } | null = null;
+    for (const [id, score] of this.scores) if (!b || score > b.score) b = { id, score };
+    return b;
   }
 
   get focused(): string | null {
@@ -190,24 +207,39 @@ export class PursuitSelector {
       const m = a.reduce((s, v) => s + v, 0) / a.length;
       return Math.sqrt(a.reduce((s, v) => s + (v - m) ** 2, 0) / a.length);
     };
-    const still = Math.hypot(std(gx), std(gy)) < this.opts.minStdPx;
+    const sx = std(gx), sy = std(gy);
+    const still = Math.hypot(sx, sy) < this.opts.minStdPx;
+    // для полоски вдоль края взгляд должен ходить по горизонтали, а не по кругу
+    const flat = sy < 0.7 * sx;
     this.scores.clear();
     for (const tg of this.targets) {
       let best = -1;
       for (const lag of LAGS) {
         const dx: number[] = [], dy: number[] = [];
         for (const s of this.buf) {
-          const p = pathPoint(tg, tg.phase + (2 * Math.PI * (s.t - lag - this.clock0)) / this.opts.periodMs);
+          const p = pathPoint(tg, tg.phase + (2 * Math.PI * (s.t - lag - this.clock0)) / (tg.periodMs ?? this.opts.periodMs));
           dx.push(p.x);
           dy.push(p.y);
         }
-        best = Math.max(best, Math.min(pearson(gx, dx), pearson(gy, dy)));
+        // по оси, где путь длиннее, движение заметнее — её корреляция весит больше;
+        // обе оси должны совпадать заметно: иначе движение вдоль края экрана путается с рамкой плитки
+        const rx = pearson(gx, dx);
+        if (tg.shape === 'hline') {
+          best = Math.max(best, flat ? rx : Math.min(rx, 0.2));
+          continue;
+        }
+        const ry = pearson(gy, dy);
+        const ax = tg.shape === 'rect' ? (tg.hw ?? tg.r) : tg.r, ay = tg.shape === 'rect' ? (tg.hh ?? tg.r) : tg.r;
+        const sc = Math.min(rx, ry) < 0.5 ? Math.min(rx, ry) : (rx * ax + ry * ay) / (ax + ay);
+        best = Math.max(best, sc);
       }
       this.scores.set(tg.id, still ? 0 : best);
     }
     const ranked = [...this.scores].sort((a, b) => b[1] - a[1]);
     const [top, second] = [ranked[0], ranked[1]];
-    const ok = !still && top[1] > this.opts.minScore && top[1] - (second?.[1] ?? -1) > this.opts.margin;
+    const topT = this.targets.find((x) => x.id === top[0]);
+    const strict = !!topT?.strict;
+    const ok = !still && top[1] > this.opts.minScore + (strict ? 0.07 : 0) && top[1] - (second?.[1] ?? -1) > this.opts.margin;
     if (!ok) {
       this.leader = null;
       return null;
@@ -217,7 +249,7 @@ export class PursuitSelector {
       this.leaderSince = t;
       return null;
     }
-    if (t - this.leaderSince >= this.opts.holdMs) {
+    if (t - this.leaderSince >= this.opts.holdMs * (strict ? 1.6 : 1)) {
       const id = top[0];
       this.lastPick = { id, score: top[1] };
       this.freeze(t);

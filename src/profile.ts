@@ -24,6 +24,9 @@ export interface Profile {
   side: Side;
   breakMin: number;
   select: SelectMode;
+  /** строгость выбора слежением (подстраивается сама): порог совпадения и время удержания */
+  purMin: number;
+  purHold: number;
 }
 
 export const DEFAULT_PROFILE: Profile = {
@@ -39,6 +42,8 @@ export const DEFAULT_PROFILE: Profile = {
   side: 'right',
   breakMin: 15,
   select: 'pursuit',
+  purMin: 0.75,
+  purHold: 500,
 };
 
 const KEY = 'chess-gaze-profile';
@@ -71,6 +76,8 @@ export function loadProfile(): Profile {
   if (![6, 4, 1].includes(p.size)) p.size = 6;
   if (![1, 2, 3].includes(p.level)) p.level = 2;
   if (p.select !== 'dwell') p.select = 'pursuit';
+  if (!(p.purMin >= 0.65 && p.purMin <= 0.9)) p.purMin = 0.75;
+  if (!(p.purHold >= 400 && p.purHold <= 900)) p.purHold = 500;
   return p;
 }
 

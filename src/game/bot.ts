@@ -187,6 +187,35 @@ export function chooseMove(fen: string, level: 1 | 2 | 3, random: () => number =
   return { from: pick.m.from, to: pick.m.to, promotion: pick.m.promotion, san: pick.m.san };
 }
 
+/** Несколько самых разумных ходов (для плиток «вероятные ходы»), лучшие — первыми. */
+export function topMoves(fen: string, n = 3, timeMs = 1200): BotMove[] {
+  const game = new Chess(fen);
+  let moves = orderMoves(game.moves({ verbose: true }));
+  if (!moves.length) return [];
+  const s: Search = { nodes: 0, deadline: performance.now() + timeMs };
+  let scored = moves.map((m) => ({ m, v: 0 }));
+  for (let depth = 1; depth <= 2; depth++) {
+    try {
+      scored = scoreRoot(game, moves, depth, 400, s);
+      moves = scored.map((x) => x.m);
+    } catch (e) {
+      if (!(e instanceof Timeout)) throw e;
+      break;
+    }
+  }
+  // одно превращение на поле — достаточно ферзя
+  const seen = new Set<string>();
+  const out: BotMove[] = [];
+  for (const { m } of scored) {
+    const k = m.from + m.to;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push({ from: m.from, to: m.to, promotion: m.promotion, san: m.san });
+    if (out.length >= n) break;
+  }
+  return out;
+}
+
 export interface Analysis {
   bestSan: string;
   bestCaptured?: string;

@@ -225,8 +225,8 @@ textarea.report-text { display: block; width: min(90vw, 640px); height: 90px; ma
 .tile.wide { grid-column: 1 / -1; }
 .tiles-grid[data-size="4"], .tiles-grid[data-size="1"] { flex: 1; }
 
-/* «следить за точкой»: в каждой цели кружит своя точка */
-.pdot { position: absolute; left: 0; top: 0; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%;
-  background: #fff; box-shadow: 0 0 0 4px #11141a, 0 0 0 7px rgba(255, 207, 74, .9); pointer-events: none; z-index: 4; will-change: transform; }
-.frozen .pdot { opacity: .35; }
-.tile.focus .pdot, .sector.focus .pdot { background: var(--accent); }
+/* «следить за светом»: по рамке каждой цели медленно идёт мягкая полоска */
+.pdot { position: absolute; left: 0; top: 0; width: 64px; height: 10px; margin: -5px 0 0 -32px; border-radius: 5px;
+  background: rgba(255, 220, 120, .9); box-shadow: 0 0 0 2px rgba(17, 20, 26, .55), 0 0 14px 4px rgba(255, 207, 74, .45); pointer-events: none; z-index: 4; will-change: transform; }
+.frozen .pdot { opacity: .25; }
+.tile.focus .pdot, .sector.focus .pdot { background: #fff3c4; }

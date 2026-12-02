@@ -3,7 +3,7 @@
 import { Chess } from 'chess.js';
 import { Calibrator, MIN_POINTS, type PointRecording } from './gaze/calibrator';
 import { DwellSelector, type DwellFire } from './gaze/dwell';
-import { phases, PursuitSelector } from './gaze/pursuit';
+import { onVerticalEdge, phases, PursuitSelector } from './gaze/pursuit';
 import { GazeSmoother, type Point } from './gaze/filter';
 import type { FrameStatus } from './gaze/features';
 import { percentile } from './gaze/regression';
@@ -1022,9 +1022,10 @@ function showTilesGame() {
   // в режиме «следить за точкой» удержание взгляда ничего не выбирает (только «думаю» и потеря глаз)
   const setDwell = () => (gt.sel.opts.dwellMs = pursuitOn ? 1e9 : dwellMs());
   setDwell();
-  const pur = new PursuitSelector();
-  /** цели с кружащими точками: элемент и его точка */
-  let purEls: { id: string; el: HTMLElement; dot: HTMLElement; phase: number }[] = [];
+  // спокойный темп: полоска света обходит рамку плитки за 4 с
+  const pur = new PursuitSelector({ periodMs: 4000, windowMs: 2800 });
+  /** цели со светящейся полоской на рамке: элемент, полоска, фаза и направление */
+  let purEls: { id: string; el: HTMLElement; dot: HTMLElement; phase: number; dir: number }[] = [];
   let lastPurLog = 0;
   /** признаки глаз за последние 2 с — для подстройки калибровки по уверенному слежению */
   let featBuf: { t: number; f: number[] }[] = [];
@@ -1125,7 +1126,7 @@ function showTilesGame() {
     let step = '';
     const ph = ctl.phase;
     if (ph === 'piece' && flow.big && flow.pickingSector) {
-      step = flow.step === 'move' ? `Шаг 3. В какую часть доски пойдёт ${pieceName(flow.from)}?` : profile.select === 'pursuit' ? 'Шаг 1. Следите за точкой в той четверти доски, где фигура.' : 'Шаг 1. Посмотрите на четверть доски, где фигура.';
+      step = flow.step === 'move' ? `Шаг 3. В какую часть доски пойдёт ${pieceName(flow.from)}?` : profile.select === 'pursuit' ? 'Шаг 1. Следите за полоской света на краю той четверти доски, где фигура.' : 'Шаг 1. Посмотрите на четверть доски, где фигура.';
       help = `Держите взгляд на четверти ${sec} с, пока не заполнится кольцо. Потом покажутся крупные плитки${flow.step === 'move' ? ' с клетками' : ' с фигурами'}.`;
       if (flow.step === 'move') help += ' «Назад» — выбрать другую фигуру.';
     } else if (ph === 'piece') {
@@ -1180,8 +1181,8 @@ function showTilesGame() {
     } else step = ctl.message;
     if (profile.select === 'pursuit' && (ph === 'piece' || ph === 'confirm' || ph === 'paused' || ph === 'over' || ph === 'promo' || ph === 'bot')) {
       // выбор слежением: одна понятная фраза вместо «держите взгляд»
-      const what = ph === 'confirm' ? `Чтобы сделать ход — следите за точкой в «Подтвердить»${profile.blink ? ' или закройте глаза на секунду' : ''}; «Назад» — выбрать другой ход.` : '';
-      help = `Следите глазами за кружащей точкой в нужной плитке, пока не заполнится кольцо (около 2 секунд). ${what} Просто смотреть на доску можно сколько угодно — без слежения ничего не выбирается.`;
+      const what = ph === 'confirm' ? `Чтобы сделать ход — следите за полоской на «Подтвердить»${profile.blink ? ' или закройте глаза на секунду' : ''}; «Назад» — выбрать другой ход.` : '';
+      help = `Следите глазами за полоской света, которая медленно идёт по краю нужной плитки, пока не заполнится кольцо (около 3 секунд). ${what} Просто смотреть на доску можно сколько угодно — без слежения ничего не выбирается.`;
       if (ph === 'bot' && !T.botFailed) help = 'Подождите несколько секунд.';
     }
     return { step, help };
@@ -1191,13 +1192,19 @@ function showTilesGame() {
   function purTargets() {
     return purEls.map((p) => {
       const r = p.el.getBoundingClientRect();
-      return { id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: Math.min(150, 0.33 * Math.min(r.width, r.height)), phase: p.phase, rect: r, p };
+      // путь — по рамке плитки, чуть внутри края
+      const inset = p.el.classList.contains('sector') ? 16 : 9;
+      return {
+        id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'rect' as const,
+        hw: r.width / 2 - inset, hh: r.height / 2 - inset, dir: p.dir, phase: p.phase, rect: r, p,
+      };
     });
   }
   function placeDots(t: number) {
     for (const tg of purTargets()) {
       const d = pur.dot(tg, t);
-      tg.p.dot.style.transform = `translate(${d.x - tg.rect.left}px, ${d.y - tg.rect.top}px)`;
+      const vert = onVerticalEdge(tg, pur.angle(tg, t));
+      tg.p.dot.style.transform = `translate(${d.x - tg.rect.left}px, ${d.y - tg.rect.top}px)${vert ? ' rotate(90deg)' : ''}`;
     }
   }
   if (pursuitOn) {
@@ -1263,9 +1270,10 @@ function showTilesGame() {
       const ph = phases(ids.length);
       ids.forEach((id, i) => {
         const e = map.get(id)!;
-        const dot = el('div', 'pdot');
+        const dot = el('div', 'pdot'); // мягкая полоска света на рамке
         e.append(dot);
-        purEls.push({ id, el: e, dot, phase: ph[i] });
+        // соседние цели — в разные стороны, так их движения не похожи друг на друга
+        purEls.push({ id, el: e, dot, phase: ph[i], dir: i % 2 ? -1 : 1 });
       });
       placeDots(performance.now());
     }

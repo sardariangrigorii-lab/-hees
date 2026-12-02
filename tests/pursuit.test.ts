@@ -32,6 +32,15 @@ describe('следить за точкой', () => {
       }
     }
   });
+  it('полоска по рамке плиток (соседние в разные стороны, период 4 с) тоже различается', () => {
+    for (const n of [3, 4, 5]) {
+      const list = targets(n).map((t, i) => ({ ...t, shape: 'rect' as const, hw: 200, hh: 150, dir: i % 2 ? -1 : 1 }));
+      for (let k = 0; k < n; k++) {
+        const r = run(new PursuitSelector({ periodMs: 4000, windowMs: 2800 }), list, k, 6000);
+        expect(r?.id).toBe(`t${k}`);
+      }
+    }
+  });
   it('неподвижный взгляд ничего не выбирает', () => {
     expect(run(new PursuitSelector(), targets(4), null, 8000)).toBeNull();
   });

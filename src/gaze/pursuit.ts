@@ -9,6 +9,12 @@ export interface PursuitTarget {
   cx: number;
   cy: number;
   r: number;
+  /** путь: круг радиуса r или рамка цели (полуширина hw, полувысота hh) */
+  shape?: 'circle' | 'rect';
+  hw?: number;
+  hh?: number;
+  /** направление: 1 — по часовой, -1 — против */
+  dir?: number;
   /** фаза, радианы */
   phase: number;
 }
@@ -61,6 +67,34 @@ export function pearson(a: number[], b: number[]): number {
 }
 
 /** Фазы для n целей: равномерно по кругу. */
+/** Точка на пути цели при угле a (радианы, полный оборот — 2π). */
+export function pathPoint(tg: PursuitTarget, a: number): { x: number; y: number } {
+  const u0 = ((tg.dir ?? 1) * a) / (2 * Math.PI);
+  if (tg.shape !== 'rect') {
+    const b = 2 * Math.PI * u0;
+    return { x: tg.cx + tg.r * Math.cos(b), y: tg.cy + tg.r * Math.sin(b) };
+  }
+  // по рамке по часовой стрелке от левого верхнего угла
+  const w = 2 * (tg.hw ?? tg.r), h = 2 * (tg.hh ?? tg.r);
+  const P = 2 * (w + h);
+  let d = (((u0 % 1) + 1) % 1) * P;
+  const x0 = tg.cx - w / 2, y0 = tg.cy - h / 2;
+  if (d < w) return { x: x0 + d, y: y0 };
+  d -= w;
+  if (d < h) return { x: x0 + w, y: y0 + d };
+  d -= h;
+  if (d < w) return { x: x0 + w - d, y: y0 + h };
+  d -= w;
+  return { x: x0, y: y0 + h - d };
+}
+
+/** Где на рамке точка: сторона (для поворота полоски). */
+export function onVerticalEdge(tg: PursuitTarget, a: number): boolean {
+  const p = pathPoint(tg, a);
+  const hw = tg.hw ?? tg.r;
+  return Math.abs(Math.abs(p.x - tg.cx) - hw) < 0.5 && Math.abs(p.y - tg.cy) < (tg.hh ?? tg.r) - 0.5;
+}
+
 export function phases(n: number): number[] {
   return Array.from({ length: n }, (_, i) => (2 * Math.PI * i) / Math.max(1, n));
 }
@@ -90,14 +124,12 @@ export class PursuitSelector {
   }
 
   dot(target: PursuitTarget, t: number): { x: number; y: number } {
-    const a = this.angle(target, t);
-    return { x: target.cx + target.r * Math.cos(a), y: target.cy + target.r * Math.sin(a) };
+    return pathPoint(target, this.angle(target, t));
   }
 
   /** Где точка была в момент t прошлого окна (без учёта замирания, которое началось позже). */
   dotAt(target: PursuitTarget, t: number): { x: number; y: number } {
-    const a = target.phase + (2 * Math.PI * (t - this.clock0)) / this.opts.periodMs;
-    return { x: target.cx + target.r * Math.cos(a), y: target.cy + target.r * Math.sin(a) };
+    return pathPoint(target, target.phase + (2 * Math.PI * (t - this.clock0)) / this.opts.periodMs);
   }
 
   setTargets(list: PursuitTarget[]) {
@@ -165,9 +197,9 @@ export class PursuitSelector {
       for (const lag of LAGS) {
         const dx: number[] = [], dy: number[] = [];
         for (const s of this.buf) {
-          const a = tg.phase + (2 * Math.PI * (s.t - lag - this.clock0)) / this.opts.periodMs;
-          dx.push(Math.cos(a));
-          dy.push(Math.sin(a));
+          const p = pathPoint(tg, tg.phase + (2 * Math.PI * (s.t - lag - this.clock0)) / this.opts.periodMs);
+          dx.push(p.x);
+          dy.push(p.y);
         }
         best = Math.max(best, Math.min(pearson(gx, dx), pearson(gy, dy)));
       }

@@ -3,6 +3,7 @@
 import { Chess } from 'chess.js';
 import { Calibrator, MIN_POINTS, type PointRecording } from './gaze/calibrator';
 import { DwellSelector, type DwellFire } from './gaze/dwell';
+import { phases, PursuitSelector } from './gaze/pursuit';
 import { GazeSmoother, type Point } from './gaze/filter';
 import type { FrameStatus } from './gaze/features';
 import { percentile } from './gaze/regression';
@@ -67,6 +68,8 @@ const calibrator = new Calibrator();
 // профиль игрока: режим, скорость, размер плиток, подсказки — всё сохраняется
 const profile = loadProfile();
 const saveProf = () => saveProfile(profile);
+// явное время удержания в адресе (?dwell=…) — выбор удержанием взгляда (отладка, проверки)
+if (settings.dwellMs) profile.select = 'dwell';
 function speed() {
   return SPEEDS.find((s) => s.id === profile.speed) ?? SPEEDS[1];
 }
@@ -661,6 +664,11 @@ const sessionData: Record<string, unknown> = {
   userAgent: navigator.userAgent,
 };
 (window as any).__session = sessionData;
+try {
+  sessionData.pursuit = JSON.parse(storage.get('chess-gaze-pursuit-log') ?? 'null') ?? undefined;
+} catch {
+  /* испорченная запись */
+}
 
 /** Кнопка для помощника: сохраняет записи калибровки и проверки в файл, чтобы разобрать их отдельно. */
 /** Кнопка «Скопировать данные для Claude»: без логина и сервера — данные копируются,
@@ -682,6 +690,7 @@ function sendButton(): HTMLElement {
       selection: sessionData.selection ?? null,
       accuracy: sessionData.accuracy ?? null,
       calibLog: calibLog,
+      pursuit: sessionData.pursuit ?? null,
       userAgent: navigator.userAgent,
     });
     try {
@@ -941,8 +950,10 @@ const countGrades = (k: Grade) => play.grades.filter((x) => x.g === k).length;
 
 /** Размер плиток → крупный режим (доска по четвертям). При смене режима выбор хода начинается заново. */
 function syncBig(flow: TileFlow, ctl: GameController) {
-  flow.perPage = profile.size;
-  const big = profile.size !== 6;
+  // следить за точкой можно не больше чем за 4 целями — тогда всегда крупные плитки
+  const pursuit = profile.select === 'pursuit';
+  flow.perPage = pursuit && profile.size === 6 ? 4 : profile.size;
+  const big = profile.size !== 6 || pursuit;
   if (flow.big === big) return;
   flow.big = big;
   if (ctl.phase === 'piece') flow.restart();
@@ -1007,7 +1018,14 @@ function showTilesGame() {
   gt.sel.opts.refractoryMs = 1500;
   gt.sel.opts.rearm = true;
   gt.sel.opts.settleMs = 1000;
-  gt.sel.opts.dwellMs = dwellMs();
+  const pursuitOn = profile.select === 'pursuit';
+  // в режиме «следить за точкой» удержание взгляда ничего не выбирает (только «думаю» и потеря глаз)
+  const setDwell = () => (gt.sel.opts.dwellMs = pursuitOn ? 1e9 : dwellMs());
+  setDwell();
+  const pur = new PursuitSelector();
+  /** цели с кружащими точками: элемент и его точка */
+  let purEls: { id: string; el: HTMLElement; dot: HTMLElement; phase: number }[] = [];
+  let lastPurLog = 0;
   // «Подтвердить» — самое долгое удержание: ход делается только по твёрдому решению
   gt.scales.set('confirm', 1.5);
   // «думаю»: пока взгляд на доске, плитки ничего не выбирают
@@ -1033,6 +1051,7 @@ function showTilesGame() {
       threats: profile.threats ? 'показывать' : 'не показывать',
       blink: profile.blink ? 'выбирает' : 'выключено',
       side: profile.side === 'right' ? 'справа' : 'слева',
+      select: profile.select === 'pursuit' ? 'следить за точкой' : 'держать взгляд',
     };
     flow.showStar = profile.hints !== 'off';
   }
@@ -1104,7 +1123,7 @@ function showTilesGame() {
     let step = '';
     const ph = ctl.phase;
     if (ph === 'piece' && flow.big && flow.pickingSector) {
-      step = flow.step === 'move' ? `Шаг 3. В какую часть доски пойдёт ${pieceName(flow.from)}?` : 'Шаг 1. Посмотрите на четверть доски, где фигура.';
+      step = flow.step === 'move' ? `Шаг 3. В какую часть доски пойдёт ${pieceName(flow.from)}?` : profile.select === 'pursuit' ? 'Шаг 1. Следите за точкой в той четверти доски, где фигура.' : 'Шаг 1. Посмотрите на четверть доски, где фигура.';
       help = `Держите взгляд на четверти ${sec} с, пока не заполнится кольцо. Потом покажутся крупные плитки${flow.step === 'move' ? ' с клетками' : ' с фигурами'}.`;
       if (flow.step === 'move') help += ' «Назад» — выбрать другую фигуру.';
     } else if (ph === 'piece') {
@@ -1157,7 +1176,35 @@ function showTilesGame() {
       help = `Всего партий: ${h.games}, побед: ${h.wins}${h.draws ? `, ничьих: ${h.draws}` : ''}.${review}`;
       if (flow.offerLevelUp) help += ' Три победы подряд — можно попробовать бота сильнее.';
     } else step = ctl.message;
+    if (profile.select === 'pursuit' && (ph === 'piece' || ph === 'confirm' || ph === 'paused' || ph === 'over' || ph === 'promo' || ph === 'bot')) {
+      // выбор слежением: одна понятная фраза вместо «держите взгляд»
+      const what = ph === 'confirm' ? 'Чтобы сделать ход — следите за точкой в «Подтвердить»; «Назад» — выбрать другой ход.' : '';
+      help = `Следите глазами за кружащей точкой в нужной плитке, пока не заполнится кольцо (около 2 секунд). ${what} Просто смотреть на доску можно сколько угодно — без слежения ничего не выбирается.`;
+      if (ph === 'bot' && !T.botFailed) help = 'Подождите несколько секунд.';
+    }
     return { step, help };
+  }
+
+  /** Цели для «следить за точкой» и положение точек в момент t. */
+  function purTargets() {
+    return purEls.map((p) => {
+      const r = p.el.getBoundingClientRect();
+      return { id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: Math.min(150, 0.33 * Math.min(r.width, r.height)), phase: p.phase, rect: r, p };
+    });
+  }
+  function placeDots(t: number) {
+    for (const tg of purTargets()) {
+      const d = pur.dot(tg, t);
+      tg.p.dot.style.transform = `translate(${d.x - tg.rect.left}px, ${d.y - tg.rect.top}px)`;
+    }
+  }
+  if (pursuitOn) {
+    const loop = () => {
+      if (gen !== T.gen || !root.isConnected) return;
+      placeDots(performance.now());
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
   }
 
   function render(force = true) {
@@ -1205,6 +1252,20 @@ function showTilesGame() {
         map.set(id, e);
         tileById.set(id, { id, label: '', squares: sqs });
       }
+    }
+    // кружащие точки: у каждой цели своя фаза
+    purEls = [];
+    pur.reset();
+    if (pursuitOn) {
+      const ids = [...map.keys()];
+      const ph = phases(ids.length);
+      ids.forEach((id, i) => {
+        const e = map.get(id)!;
+        const dot = el('div', 'pdot');
+        e.append(dot);
+        purEls.push({ id, el: e, dot, phase: ph[i] });
+      });
+      placeDots(performance.now());
     }
     thinkSince = null; // новый экран: взгляд на доску считается заново
     nearSquares = new Set(flow.lookAt ? options.map((t) => t.arrow?.to ?? t.squares[0]).filter(Boolean) : []);
@@ -1286,13 +1347,13 @@ function showTilesGame() {
     switch (action) {
       case 'speed':
         nextSpeed();
-        gt.sel.opts.dwellMs = dwellMs();
+        setDwell();
         break;
       case 'slower': {
         const i = SPEEDS.indexOf(speed());
         if (i > 0) profile.speed = SPEEDS[i - 1].id;
         saveProf();
-        gt.sel.opts.dwellMs = dwellMs();
+        setDwell();
         if (flow.breakOffer) flow.breakOffer.slower = profile.speed !== 'slow';
         break;
       }
@@ -1334,6 +1395,11 @@ function showTilesGame() {
         break;
       case 'side':
         profile.side = profile.side === 'right' ? 'left' : 'right';
+        saveProf();
+        handler = null;
+        return showTilesGame();
+      case 'select':
+        profile.select = profile.select === 'pursuit' ? 'dwell' : 'pursuit';
         saveProf();
         handler = null;
         return showTilesGame();
@@ -1479,8 +1545,32 @@ function showTilesGame() {
     lastT = s.t;
     const focusBefore = gt.sel.focused;
     const heldBefore = s.t - focusSince;
-    const fire = gt.step(s);
+    let fire = gt.step(s);
     const st = gt.sel.state;
+    let purFire: string | null = null;
+    if (pursuitOn) {
+      fire = null;
+      pur.setTargets(purTargets());
+      purFire = st === 'lost' || st === 'settling' ? (pur.reset(), null) : pur.update(s.t, s.point);
+      for (const p of purEls) {
+        const pr = purFire === p.id ? 1 : pur.progress(p.id, s.t);
+        p.el.classList.toggle('dwelling', pr > 0.03);
+        p.el.style.setProperty('--p', pr.toFixed(3));
+        p.el.classList.toggle('focus', pur.focused === p.id || purFire === p.id);
+        p.el.classList.toggle('frozen', pur.frozen);
+      }
+      // оценки целей — в данные для Claude, чтобы подобрать пороги по записям
+      if (purFire || s.t - lastPurLog > 1000) {
+        const sc = Object.fromEntries([...pur.scores].map(([k, v]) => [k, Math.round(v * 100) / 100]));
+        if (purFire || Object.values(sc).some((v) => v > 0.4)) {
+          const log = ((sessionData.pursuit as unknown[]) ??= []);
+          log.push({ t: Math.round(s.t), pick: purFire, sc });
+          if (log.length > 400) log.shift();
+          storage.set('chess-gaze-pursuit-log', JSON.stringify(log)); // переживает перезапуск, уходит в «данные для Claude»
+        }
+        lastPurLog = s.t;
+      }
+    }
     watchBoard(s, st);
     if (st !== lastState) {
       lastState = st;
@@ -1498,7 +1588,7 @@ function showTilesGame() {
           : 'Глаза снова видно. Продолжаем через секунду…';
       banner.classList.toggle('calm', st === 'settling' || resting);
     }
-    const f = gt.sel.focused;
+    const f = pursuitOn ? pur.focused : gt.sel.focused;
     if (f !== lastFocus) {
       // удержание набралось больше чем наполовину и сорвалось — признак усталости
       if (lastFocus && peak > 0.5) aborts.push(s.t);
@@ -1507,9 +1597,14 @@ function showTilesGame() {
       peak = 0;
       highlight(f ? tileById.get(f) ?? null : null);
     }
-    if (f) peak = Math.max(peak, gt.sel.progress(f));
+    if (f) peak = Math.max(peak, pursuitOn ? pur.progress(f, s.t) : gt.sel.progress(f));
+    if (purFire) {
+      peak = 0;
+      onActivate(purFire, null); // без тихой подстройки калибровки: место взгляда тут не главное
+      return;
+    }
     // выбор медленным морганием: плитка должна быть выделена хотя бы полсекунды до моргания
-    if (profile.blink && !fire) {
+    if (profile.blink && !pursuitOn && !fire) {
       if (s.status === 'blink') {
         if (blinkStart === null) {
           blinkStart = s.t;

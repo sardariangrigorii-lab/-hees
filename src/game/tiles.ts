@@ -23,6 +23,7 @@ export interface MenuLabels {
   threats: string;
   blink: string;
   side: string;
+  select: string;
 }
 
 /** Что предложить в перерыве. */
@@ -37,7 +38,7 @@ export type Menu = 'main' | 'break' | 'confirm-new';
 
 /** Действие, которое выполняет сама игра (настройка, перекалибровка и т. п.). */
 export type Action =
-  | 'speed' | 'level' | 'hints' | 'size' | 'threats' | 'blink' | 'side'
+  | 'speed' | 'level' | 'hints' | 'size' | 'threats' | 'blink' | 'side' | 'select'
   | 'recal' | 'tune' | 'undo' | 'new' | 'level-up' | 'slower' | 'bigger' | 'resume' | 'retry-bot';
 
 export interface Tile {
@@ -71,7 +72,7 @@ export class TileFlow {
   /** сколько плиток с вариантами на экране: 6 (2×3), 4 (2×2) или 1 */
   perPage = PER_PAGE;
   /** подписи настроек на паузе */
-  labels: MenuLabels = { speed: '', level: '', hints: '', size: '', threats: '', blink: '', side: '' };
+  labels: MenuLabels = { speed: '', level: '', hints: '', size: '', threats: '', blink: '', side: '', select: '' };
   menu: Menu = 'main';
   breakOffer: BreakOffer | null = null;
   /** после партии: предложить бота сильнее */
@@ -328,6 +329,7 @@ export class TileFlow {
     const out: Tile[] = [];
     if (this.ctl.game.history().length) out.push({ id: 'undo', label: 'Вернуть ход', sub: 'свой и ответ чёрных', squares: [] });
     out.push(
+      { id: 'select', label: 'Как выбирать', sub: L.select, squares: [] },
       { id: 'level', label: 'Сила бота', sub: L.level, squares: [] },
       { id: 'hints', label: 'Подсказки', sub: L.hints, squares: [] },
       { id: 'speed', label: 'Скорость', sub: L.speed, squares: [] },
@@ -448,6 +450,7 @@ export class TileFlow {
       case 'threats':
       case 'blink':
       case 'side':
+      case 'select':
       case 'slower':
       case 'bigger':
       case 'recal':

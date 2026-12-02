@@ -224,3 +224,9 @@ textarea.report-text { display: block; width: min(90vw, 640px); height: 90px; ma
 .sector.dwelling::after { inset: auto; width: 72px; height: 72px; top: calc(50% + 34px); left: calc(50% - 36px); }
 .tile.wide { grid-column: 1 / -1; }
 .tiles-grid[data-size="4"], .tiles-grid[data-size="1"] { flex: 1; }
+
+/* «следить за точкой»: в каждой цели кружит своя точка */
+.pdot { position: absolute; left: 0; top: 0; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%;
+  background: #fff; box-shadow: 0 0 0 4px #11141a, 0 0 0 7px rgba(255, 207, 74, .9); pointer-events: none; z-index: 4; will-change: transform; }
+.frozen .pdot { opacity: .35; }
+.tile.focus .pdot, .sector.focus .pdot { background: var(--accent); }

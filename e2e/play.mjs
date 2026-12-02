@@ -350,6 +350,47 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   await page.close();
 }
 
+// 2л. «Следить за точкой»: мышь со сдвигом в 140 px следует за кружащей точкой — выбор всё равно верный
+{
+  const page = await browser.newPage({ viewport: { width: 1440, height: 820 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.addInitScript(() => localStorage.clear());
+  await page.goto(base + '?mouse=1&noise=20');
+  await page.waitForSelector('#sector-3 .pdot');
+  // следить за точкой цели со сдвигом (как сдвинутая калибровка); вернуть, выбралось ли что-то
+  const follow = async (sel, ms = 5000, off = { x: 140, y: -90 }) => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      const b = await page.locator(`${sel} .pdot`).boundingBox().catch(() => null);
+      if (!b) return true; // цель исчезла — выбор сделан
+      await page.mouse.move(b.x + b.width / 2 + off.x, b.y + b.height / 2 + off.y);
+      await page.waitForTimeout(25);
+    }
+    return false;
+  };
+  check((await page.locator('.pdot').count()) === 3, 'в каждой цели своя точка (2 четверти и «Пауза»)');
+  await page.screenshot({ path: out + 'pursuit.png' });
+  // просто смотреть на доску — ничего не выбирается
+  await page.mouse.move(300, 600, { steps: 3 });
+  await page.waitForTimeout(3500);
+  check(await page.evaluate(() => window.__flow.sector === null && window.__game.phase === 'piece'), 'неподвижный взгляд ничего не выбирает');
+  check(await follow('#sector-3'), 'слежение за точкой четверти выбирает её');
+  await page.waitForSelector('#tile-piece-g1 .pdot');
+  await page.waitForTimeout(1100);
+  check(await follow('#tile-piece-g1'), 'слежение выбирает коня g1');
+  await page.waitForSelector('#tile-move-f3 .pdot');
+  await page.waitForTimeout(1100);
+  check(await follow('#tile-move-f3'), 'слежение выбирает поле f3');
+  await page.waitForSelector('#tile-confirm .pdot');
+  await page.waitForTimeout(1100);
+  check(await follow('#tile-confirm'), 'слежение подтверждает ход');
+  check(await page.evaluate(() => window.__game.game.get('f3')?.type === 'n'), 'ход Кf3 сделан слежением, со сдвигом взгляда 170 px');
+  check(await page.evaluate(() => (window.__session.pursuit ?? []).some((x) => x.pick === 'confirm')), 'оценки целей записаны в данные для Claude');
+  check(errors.length === 0, `нет ошибок на странице ${errors.join('; ')}`);
+  await page.close();
+}
+
 // 3. Настоящий конвейер камеры: модель загружается, кадры обрабатываются (на поддельной камере лица нет)
 {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });

@@ -6,6 +6,8 @@ export type InputPref = 'auto' | 'eyes' | 'head';
 export type TileSize = 6 | 4 | 1;
 export type Hints = 'off' | 'star' | 'coach';
 export type Side = 'right' | 'left';
+/** как выбирать плитку: следить за движущейся точкой или держать взгляд */
+export type SelectMode = 'pursuit' | 'dwell';
 
 export interface Profile {
   input: InputPref;
@@ -21,6 +23,7 @@ export interface Profile {
   blink: boolean;
   side: Side;
   breakMin: number;
+  select: SelectMode;
 }
 
 export const DEFAULT_PROFILE: Profile = {
@@ -35,6 +38,7 @@ export const DEFAULT_PROFILE: Profile = {
   blink: false,
   side: 'right',
   breakMin: 15,
+  select: 'pursuit',
 };
 
 const KEY = 'chess-gaze-profile';
@@ -66,6 +70,7 @@ export function loadProfile(): Profile {
   if (oldSpeed && !readStore(KEY)) p.speed = oldSpeed as Profile['speed'];
   if (![6, 4, 1].includes(p.size)) p.size = 6;
   if (![1, 2, 3].includes(p.level)) p.level = 2;
+  if (p.select !== 'dwell') p.select = 'pursuit';
   return p;
 }
 

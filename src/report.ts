@@ -23,6 +23,8 @@ export interface ReportInput {
   selection: unknown;
   accuracy: unknown;
   calibLog: unknown;
+  /** оценки «следить за точкой»: выборы и близкие к выбору моменты */
+  pursuit?: unknown;
   userAgent: string;
 }
 
@@ -47,6 +49,7 @@ export function compact(r: ReportInput, perPoint: number, lean = false) {
     vm: r.validationMedians.map((v) => Math.round(v)),
     acc: lean ? null : r.accuracy,
     log: lean ? null : r.calibLog,
+    pur: lean ? null : r.pursuit ?? null,
     ua: r.userAgent,
     cal: pts(r.calibration),
     val: pts(r.validation),

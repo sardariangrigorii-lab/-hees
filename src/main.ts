@@ -1655,8 +1655,8 @@ function showTilesGame() {
     if (profile.select === 'pursuit' && (ph === 'piece' || ph === 'confirm' || ph === 'paused' || ph === 'over' || ph === 'promo' || ph === 'bot')) {
       // выбор слежением: одна понятная фраза вместо «держите взгляд»
       const before = help;
-      const what = ph === 'confirm' ? `Чтобы сделать ход — следите за светом вдоль правого края экрана${profile.blink ? ' или закройте глаза на секунду' : ''}.` : '';
-      help = `Следите глазами за светом, который медленно идёт по рамке вокруг нужного блока, — она станет светло-зелёной, а при выборе тёмно-зелёной. ${what} Команды — свет вдоль краёв экрана: сверху «Ещё», слева «Пауза», справа «Подтвердить», снизу «Назад».`;
+      const what = ph === 'confirm' ? `Чтобы сделать ход — следите за светом вокруг «Подтвердить»${profile.blink ? ' или закройте глаза на секунду' : ''}.` : '';
+      help = `Следите глазами за светом, который медленно идёт по рамке вокруг нужного блока, — она станет светло-зелёной, а при выборе тёмно-зелёной. ${what}`;
       if (ph === 'bot' && !T.botFailed) help = 'Подождите несколько секунд.';
       if (ph === 'piece' && flow.showingLikely) help = before + ' ' + help.split('. ')[0] + '.';
     }
@@ -2151,7 +2151,8 @@ function showTilesGame() {
       side.classList.toggle('thinking', st === 'thinking');
       viewport.classList.toggle('thinking', st === 'thinking');
       const resting = ctl.phase === 'paused' && flow.menu === 'break';
-      banner.hidden = st !== 'lost' && st !== 'settling';
+      // при слежении короткая потеря (моргание) ничего не сбрасывает — предупреждение только после 1,5 с без глаз
+      banner.hidden = (st !== 'lost' && st !== 'settling') || (pursuitOn && s.t - lastPointT < 1500);
       banner.textContent =
         st === 'lost'
           ? resting
@@ -2159,6 +2160,10 @@ function showTilesGame() {
             : 'Глаз не видно — ничего не выбирается. Посмотрите на экран, чтобы продолжить.'
           : 'Глаза снова видно. Продолжаем через секунду…';
       banner.classList.toggle('calm', st === 'settling' || resting);
+    }
+    if (pursuitOn && !(ctl.phase === 'paused' && flow.menu === 'break')) {
+      const show = st === 'lost' && s.t - lastPointT >= 1500;
+      if (banner.hidden === show) banner.hidden = !show;
     }
     const f = pursuitOn ? pur.focused : gt.sel.focused;
     if (f !== lastFocus) {

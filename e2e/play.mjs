@@ -409,8 +409,8 @@ async function arm(page, off = { x: 0, y: 0 }) {
   const settle = () => page.waitForTimeout(1300);
   void settle;
   const st = () => page.evaluate(() => ({ ph: window.__game.phase, step: window.__flow.step, h: window.__game.game.history().length }));
-  check((await page.locator('.pdot').count()) >= 3 && (await page.isVisible('#tile-pause')) && !(await page.isVisible('.edge:not([hidden])')),
-    'на каждой цели свой огонёк: четверти и плитка «Пауза», полос по краям экрана нет');
+  check((await page.locator('.pdot').count()) >= 3 && !(await page.isVisible('#tile-pause')) && (await page.isVisible('#tile-back')) && !(await page.isVisible('.edge:not([hidden])')),
+    'на четвертях только четверти и «Назад», без «Паузы» и полос по краям');
   await page.mouse.move(300, 600, { steps: 3 });
   await page.waitForTimeout(3500);
   check((await st()).step === 'type', 'неподвижный взгляд ничего не выбирает');

@@ -50,7 +50,7 @@ export const DEFAULT_PROFILE: Profile = {
   side: 'right',
   breakMin: 15,
   select: 'pursuit',
-  purMin: 0.75,
+  purMin: 0.68,
   purHold: 500,
   edgeMin: 0.65,
   edgeFlat: 0.7,
@@ -91,7 +91,7 @@ export function loadProfile(): Profile {
   p.select = 'pursuit';
   if (p.color !== 'b') p.color = 'w';
   if (p.playing !== 'b') p.playing = 'w';
-  if (!(p.purMin >= 0.6 && p.purMin <= 0.9)) p.purMin = 0.75;
+  if (!(p.purMin >= 0.55 && p.purMin <= 0.72)) p.purMin = 0.68; // живой взгляд с веб-камеры редко даёт больше
   if (!(p.purHold >= 400 && p.purHold <= 900)) p.purHold = 500;
   if (!(p.edgeMin >= 0.6 && p.edgeMin <= 0.7)) p.edgeMin = 0.65; // живой взгляд у краёв экрана редко даёт больше
   if (!(p.edgeFlat >= 0.7 && p.edgeFlat <= 0.8)) p.edgeFlat = 0.7;

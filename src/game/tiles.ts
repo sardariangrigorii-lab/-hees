@@ -463,7 +463,8 @@ export class TileFlow {
     }
     if (this.step === 'type') {
       // на доске — четверти; справа — лучшие ходы одним выбором и «Вернуть ход»
-      const reserved = [...(canUndo ? [undo] : []), ...(this.edges ? [] : [pause])];
+      // при слежении после «Ходить» — только четверти: «Пауза» и «Вернуть ход» отвлекают и мешают узнать слежение
+      const reserved = this.gate ? [{ ...back, sub: 'подумать ещё' }] : [...(canUndo ? [undo] : []), ...(this.edges ? [] : [pause])];
       const cap = Math.max(0, (this.perPage === 1 ? 2 : this.edges ? 2 : 4) - reserved.length);
       // ходы не советуем: справа только «Вернуть ход» (и «Пауза» без полос у краёв)
       return { items: this.showLikelyTiles ? this.likelyLegal().slice(0, cap).map((m, i) => this.likelyTile(m, i)) : [], reserved };
@@ -661,6 +662,11 @@ export class TileFlow {
   private back(): { moved: boolean } {
     const ph = this.ctl.phase;
     this.page = 0;
+    if (this.gate && this.armed && ph === 'piece' && this.step === 'type') {
+      // с четвертей — обратно к спокойной доске («Ходить», «Пауза», «Вернуть ход»)
+      this.armed = false;
+      return { moved: false };
+    }
     if (ph === 'confirm' || ph === 'promo') {
       // вернуться к выбору клетки для той же фигуры
       this.ctl.activate('btn:cancel');

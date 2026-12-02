@@ -384,8 +384,9 @@ function hideCamera() {
 
 // ---------- экран: калибровка ----------
 const CALIB_POINTS: [number, number][] = [
-  [0.5, 0.5], [0.06, 0.08], [0.5, 0.08], [0.94, 0.08], [0.94, 0.5],
-  [0.94, 0.92], [0.5, 0.92], [0.06, 0.92], [0.06, 0.5],
+  // по кругу к соседней точке (короткие переходы, точка плавно переезжает), центр — последним
+  [0.06, 0.08], [0.5, 0.08], [0.94, 0.08], [0.94, 0.5],
+  [0.94, 0.92], [0.5, 0.92], [0.06, 0.92], [0.06, 0.5], [0.5, 0.5],
 ];
 const VALID_POINTS: [number, number][] = [[0.28, 0.3], [0.72, 0.3], [0.72, 0.7], [0.28, 0.7]];
 
@@ -463,53 +464,71 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false): Pr
   for (let i = 0; i < items.length; i++) {
     const it = items[i], tg = targets[i];
     for (const x of items) x.e.classList.toggle('dim', x !== it);
-    msg.textContent = `Следите глазами за светом ${it.label}`;
-    const light = el('div', 'pdot');
-    it.e.append(light);
-    const t0 = performance.now(), dur = it.edge ? 7000 : 5000;
-    const rec = { t0, frames: [] as { t: number; f: number[] | null; p: Point | null }[] };
+    // один круг света вокруг блока; засчитано — свет останавливается, блок зеленеет, «✓ Готово»;
+    // не засчитано — «Ещё раз» и тот же блок снова (не больше 3 кругов)
+    const dur = Math.min(8000, Math.max(5000, (tg as { periodMs?: number }).periodMs ?? 5000));
+    const rec = { t0: performance.now(), frames: [] as { t: number; f: number[] | null; p: Point | null }[] };
     recs.push(rec);
-    // живой отклик, как в игре: игра видит слежение — светло-зелёный, уверенно — тёмно-зелёный «✓»
-    // (карты ещё нет, поэтому сравнивается само движение глаз со светом: корреляция не зависит от масштаба)
-    let followMs = 0, lastT = 0, done = false;
-    handler = (smp) => {
-      const fr = { t: smp.t, f: smp.status === 'ok' ? smp.features : null, p: smp.status === 'ok' ? smp.point : null };
-      rec.frames.push(fr);
-      const win = rec.frames.filter((x) => x.t > smp.t - 2000 && (x.f || x.p));
-      let sc = 0;
-      if (win.length >= 20 && smp.t - t0 > 1200) {
-        const sx = win.map((x) => (x.f ? x.f[0] + x.f[2] : x.p!.x)), sy = win.map((x) => (x.f ? x.f[1] + x.f[3] : x.p!.y));
-        const lx: number[] = [], ly: number[] = [];
-        for (const x of win) { const d = probe.dot(tg, x.t - 150); lx.push(d.x); ly.push(d.y); }
-        const rx = Math.abs(pearson(sx, lx)), ry = Math.abs(pearson(sy, ly));
-        sc = tg.shape === 'hline' ? rx : tg.shape === 'vline' ? ry : Math.min(rx, ry);
-      }
-      const on = sc > 0.7;
-      if (on && lastT) followMs += smp.t - lastT;
-      lastT = smp.t;
-      if (!done && followMs > 1500) {
-        done = true;
-        msg.textContent = '✓ Есть! Игра видит, что вы следите.';
-      }
-      it.e.classList.toggle('following', on && !done);
-      it.e.classList.toggle('picked', done);
-    };
-    await new Promise<void>((resolve) => {
-      const step = () => {
-        const t = performance.now();
-        const d = probe.dot(tg, t);
-        const r = it.e.getBoundingClientRect();
-        light.style.transform = `translate(${d.x - r.left}px, ${d.y - r.top}px)${tg.shape === 'vline' || (tg.shape === 'rect' && onVerticalEdge(tg, probe.angle(tg, t))) ? ' rotate(90deg)' : ''}`;
-        if (t - t0 < dur) requestAnimationFrame(step);
-        else resolve();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      msg.textContent = attempt ? 'Ещё раз — следите глазами за светом' : `Следите глазами за светом ${it.label}`;
+      const light = el('div', 'pdot');
+      it.e.append(light);
+      const t0 = performance.now();
+      rec.t0 = t0;
+      rec.frames = [];
+      // живой отклик: игра видит слежение — светло-зелёный
+      // (сравнивается само движение глаз со светом: корреляция не зависит от масштаба)
+      let followMs = 0, lastT = 0;
+      handler = (smp) => {
+        const fr = { t: smp.t, f: smp.status === 'ok' ? smp.features : null, p: smp.status === 'ok' ? smp.point : null };
+        rec.frames.push(fr);
+        const win = rec.frames.filter((x) => x.t > smp.t - 2000 && (x.f || x.p));
+        let sc = 0;
+        if (win.length >= 20 && smp.t - t0 > 1200) {
+          const sx = win.map((x) => (x.f ? x.f[0] + x.f[2] : x.p!.x)), sy = win.map((x) => (x.f ? x.f[1] + x.f[3] : x.p!.y));
+          const lx: number[] = [], ly: number[] = [];
+          for (const x of win) { const d = probe.dot(tg, x.t - 150); lx.push(d.x); ly.push(d.y); }
+          const rx = Math.abs(pearson(sx, lx)), ry = Math.abs(pearson(sy, ly));
+          sc = tg.shape === 'hline' ? rx : tg.shape === 'vline' ? ry : Math.min(rx, ry);
+        }
+        const on = sc > 0.7;
+        if (on && lastT) followMs += smp.t - lastT;
+        lastT = smp.t;
+        it.e.classList.toggle('following', on);
       };
-      requestAnimationFrame(step);
-    });
-    handler = null;
-    light.remove();
-    it.e.classList.remove('following');
+      await new Promise<void>((resolve) => {
+        const step = () => {
+          const t = performance.now();
+          const d = probe.dot(tg, t);
+          const r = it.e.getBoundingClientRect();
+          light.style.transform = `translate(${d.x - r.left}px, ${d.y - r.top}px)${tg.shape === 'vline' || (tg.shape === 'rect' && onVerticalEdge(tg, probe.angle(tg, t))) ? ' rotate(90deg)' : ''}`;
+          if (t - t0 < dur) requestAnimationFrame(step);
+          else resolve();
+        };
+        requestAnimationFrame(step);
+      });
+      handler = null;
+      light.remove();
+      it.e.classList.remove('following');
+      const ok = followMs > 1500;
+      if (ok || attempt === 2) {
+        if (ok) {
+          it.e.classList.add('picked');
+          msg.textContent = '✓ Готово';
+          const okEl = el('div', 'trial-ok', '✓ Готово');
+          it.e.append(okEl);
+          await sleep(1100);
+          okEl.remove();
+          it.e.classList.remove('picked');
+        }
+        it.e.classList.add('done-trial');
+        break;
+      }
+      msg.textContent = 'Не получилось — ещё раз';
+      await sleep(1100);
+    }
   }
-  for (const x of items) x.e.classList.remove('dim', 'picked');
+  for (const x of items) x.e.classList.remove('dim', 'picked', 'done-trial');
   // карта: кадр ↔ где был свет чуть раньше (глаз догоняет свет примерно через 0,15 с)
   const LAG = 150;
   let fitted = false;
@@ -583,7 +602,7 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false): Pr
   const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, Math.round(v * 100) / 100));
   // порог — чуть ниже того, что получилось у игрока, но не ниже 0,6: случайные совпадения не проходят
   if (edges.length === 4 && Math.min(...edges) > 0.5) profile.edgeMin = clamp(Math.min(...edges) - 0.15, 0.6, 0.7);
-  if (tiles.length >= 4 && percentile(tiles, 0.5) > 0.5) profile.purMin = clamp(percentile(tiles, 0.5) - 0.12, 0.6, 0.75);
+  if (tiles.length >= 4 && percentile(tiles, 0.5) > 0.5) profile.purMin = clamp(percentile(tiles, 0.5) - 0.15, 0.55, 0.72);
   saveProf();
   return true;
 }
@@ -1447,7 +1466,7 @@ function showTilesGame() {
   let struggleMax = 0;
   const NAV_IDS = new Set(['back', 'undo', 'pause', 'resume', 'other', 'more', 'menu-main']);
   function strictness(d: 1 | -1, why: string) {
-    profile.purMin = Math.min(0.9, Math.max(0.6, Math.round((profile.purMin + d * 0.03) * 100) / 100));
+    profile.purMin = Math.min(0.72, Math.max(0.55, Math.round((profile.purMin + d * 0.03) * 100) / 100));
     profile.purHold = Math.min(900, Math.max(400, profile.purHold + d * (d > 0 ? 100 : 50)));
     pur.opts.minScore = profile.purMin;
     pur.opts.holdMs = profile.purHold;
@@ -2111,7 +2130,7 @@ function showTilesGame() {
         p.el.classList.toggle('focus', pur.focused === p.id || purFire === p.id);
         // светло-зелёный — игра видит, что вы следите за этой плиткой; тёмно-зелёный — выбрано
         const b = pur.best;
-        p.el.classList.toggle('following', !purFire && !pur.frozen && !!b && b.id === p.id && b.score > 0.55 && (!p.edge || pur.focused === p.id)); // край зеленеет только когда пошёл отсчёт
+        p.el.classList.toggle('following', !purFire && !pur.frozen && pur.focused === p.id); // зелёный — только когда игра уже засчитывает: дальше всегда выбор
         if (purFire === p.id) p.el.classList.add('picked');
         p.el.classList.toggle('frozen', pur.frozen);
       }

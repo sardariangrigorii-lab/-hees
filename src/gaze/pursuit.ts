@@ -49,7 +49,7 @@ export const PURSUIT_DEFAULTS: PursuitOpts = {
   periodMs: 2000,
   windowMs: 1600,
   minScore: 0.75,
-  margin: 0.25,
+  margin: 0.2,
   holdMs: 500,
   minStdPx: 15,
   freezeMs: 1000,

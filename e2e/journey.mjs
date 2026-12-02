@@ -134,6 +134,10 @@ if (pages > 1) { const pg = await page.evaluate(() => window.__flow.page); check
 check((await followSel('#tile-back')) === 'back', '«Назад» сработал');
 await page.waitForTimeout(1300);
 check((await st()).step === 'type', '«Назад» вернул к четвертям');
+check(!(await page.locator('#tile-pause').count()), 'на четвертях нет «Паузы» сбоку');
+check((await followSel('#tile-back')) === 'back', '«Назад» с четвертей — к спокойной доске');
+await page.waitForTimeout(1300);
+check(await page.isVisible('#tile-go') && !(await page.locator('.sector').count()), 'снова спокойная доска и «Ходить»');
 // «Вернуть ход»
 const h1 = (await st()).h;
 const pu = await followSel('#tile-undo');

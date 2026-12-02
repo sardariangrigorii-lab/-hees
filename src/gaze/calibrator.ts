@@ -182,6 +182,25 @@ export class Calibrator {
     this.refit();
   }
 
+  /**
+   * Подстройка по уверенному выбору слежением: каждый кадр окна — пара «признаки глаз ↔ где была точка».
+   * Это настоящие известные места взгляда (а не «центр выбранной плитки»), поэтому дрейф исправляется сам.
+   */
+  addPursuit(pairs: { x: number; y: number; f: number[] }[]): void {
+    if (!this.model || pairs.length < 10) return;
+    const errs = pairs.map((p) => {
+      const q = predictMap(this.model!, p.f);
+      return Math.hypot(q.x - p.x, q.y - p.y);
+    });
+    this.errors.push(percentile(errs, 0.5));
+    if (this.errors.length > 24) this.errors.shift();
+    const step = Math.max(1, Math.floor(pairs.length / 24));
+    // как подстройка по точкам: описывает, как игрок сидит сейчас, и весит больше старой калибровки
+    for (let i = 0; i < pairs.length; i += step) this.tune.push({ f: pairs[i].f, x: pairs[i].x, y: pairs[i].y, w: 2 });
+    while (this.tune.length > MAX_TUNE) this.tune.shift();
+    this.refit();
+  }
+
   /** Оценка ошибки (80-й процентиль, px), по которой игра решает, нужно ли увеличение. */
   errorP80(): number {
     return this.errors.length ? percentile(this.errors, 0.8) : 150;

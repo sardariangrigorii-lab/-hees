@@ -148,6 +148,37 @@ describe('калибратор', () => {
     c.addConfirmed(300, 300, Array.from({ length: 20 }, () => truth(300, 300)));
     expect(c.errorP80()).toBeLessThan(60);
   });
+  it('дрейф (глаза сместились на 150 px) исправляется по уверенным выборам слежением', () => {
+    const r = rng(5);
+    const feat = (x: number, y: number) => {
+      const f = new Array(FEATURE_DIM).fill(0).map(() => (r() - 0.5) * 0.01);
+      f[0] = x / 1000 + (r() - 0.5) * 0.01;
+      f[1] = y / 1000 + (r() - 0.5) * 0.01;
+      return f;
+    };
+    const pts = [];
+    for (const x of [100, 500, 900]) for (const y of [100, 400, 700]) pts.push({ x, y, features: Array.from({ length: 25 }, () => feat(x, y)) });
+    const c = new Calibrator();
+    c.setCalibration(pts);
+    // теперь те же признаки соответствуют точке на 150 px правее (посадка сменилась)
+    const drifted = (x: number, y: number) => feat(x - 150, y);
+    const err = () => {
+      const p = c.predict(drifted(500, 400))!;
+      return Math.hypot(p.x - 500, p.y - 400);
+    };
+    expect(err()).toBeGreaterThan(100);
+    for (const [cx, cy] of [[300, 250], [700, 250], [300, 550], [700, 550], [500, 400]]) {
+      for (let k = 0; k < 2; k++) {
+        const pairs = Array.from({ length: 48 }, (_, i) => {
+          const a = (2 * Math.PI * i) / 48;
+          const x = cx + 120 * Math.cos(a), y = cy + 120 * Math.sin(a);
+          return { x, y, f: drifted(x, y) };
+        });
+        c.addPursuit(pairs);
+      }
+    }
+    expect(err()).toBeLessThan(60);
+  });
 });
 
 describe('признаки глаза', () => {

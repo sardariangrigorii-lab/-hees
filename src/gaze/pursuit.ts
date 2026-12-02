@@ -76,6 +76,8 @@ export class PursuitSelector {
   private clock0 = 0;
   private frozenAt: number | null = null;
   scores = new Map<string, number>();
+  /** последний выбор: цель и её оценка */
+  lastPick: { id: string; score: number } | null = null;
 
   constructor(opts: Partial<PursuitOpts> = {}) {
     this.opts = { ...PURSUIT_DEFAULTS, ...opts };
@@ -89,6 +91,12 @@ export class PursuitSelector {
 
   dot(target: PursuitTarget, t: number): { x: number; y: number } {
     const a = this.angle(target, t);
+    return { x: target.cx + target.r * Math.cos(a), y: target.cy + target.r * Math.sin(a) };
+  }
+
+  /** Где точка была в момент t прошлого окна (без учёта замирания, которое началось позже). */
+  dotAt(target: PursuitTarget, t: number): { x: number; y: number } {
+    const a = target.phase + (2 * Math.PI * (t - this.clock0)) / this.opts.periodMs;
     return { x: target.cx + target.r * Math.cos(a), y: target.cy + target.r * Math.sin(a) };
   }
 
@@ -179,6 +187,7 @@ export class PursuitSelector {
     }
     if (t - this.leaderSince >= this.opts.holdMs) {
       const id = top[0];
+      this.lastPick = { id, score: top[1] };
       this.freeze(t);
       return id;
     }

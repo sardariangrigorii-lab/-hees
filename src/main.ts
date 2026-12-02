@@ -1026,6 +1026,8 @@ function showTilesGame() {
   /** цели с кружащими точками: элемент и его точка */
   let purEls: { id: string; el: HTMLElement; dot: HTMLElement; phase: number }[] = [];
   let lastPurLog = 0;
+  /** признаки глаз за последние 2 с — для подстройки калибровки по уверенному слежению */
+  let featBuf: { t: number; f: number[] }[] = [];
   // «Подтвердить» — самое долгое удержание: ход делается только по твёрдому решению
   gt.scales.set('confirm', 1.5);
   // «думаю»: пока взгляд на доске, плитки ничего не выбирают
@@ -1178,7 +1180,7 @@ function showTilesGame() {
     } else step = ctl.message;
     if (profile.select === 'pursuit' && (ph === 'piece' || ph === 'confirm' || ph === 'paused' || ph === 'over' || ph === 'promo' || ph === 'bot')) {
       // выбор слежением: одна понятная фраза вместо «держите взгляд»
-      const what = ph === 'confirm' ? 'Чтобы сделать ход — следите за точкой в «Подтвердить»; «Назад» — выбрать другой ход.' : '';
+      const what = ph === 'confirm' ? `Чтобы сделать ход — следите за точкой в «Подтвердить»${profile.blink ? ' или закройте глаза на секунду' : ''}; «Назад» — выбрать другой ход.` : '';
       help = `Следите глазами за кружащей точкой в нужной плитке, пока не заполнится кольцо (около 2 секунд). ${what} Просто смотреть на доску можно сколько угодно — без слежения ничего не выбирается.`;
       if (ph === 'bot' && !T.botFailed) help = 'Подождите несколько секунд.';
     }
@@ -1550,7 +1552,10 @@ function showTilesGame() {
     let purFire: string | null = null;
     if (pursuitOn) {
       fire = null;
-      pur.setTargets(purTargets());
+      if (s.features) featBuf.push({ t: s.t, f: s.features });
+      while (featBuf.length && featBuf[0].t < s.t - 2000) featBuf.shift();
+      const tgs = purTargets();
+      pur.setTargets(tgs);
       purFire = st === 'lost' || st === 'settling' ? (pur.reset(), null) : pur.update(s.t, s.point);
       for (const p of purEls) {
         const pr = purFire === p.id ? 1 : pur.progress(p.id, s.t);
@@ -1559,6 +1564,14 @@ function showTilesGame() {
         p.el.classList.toggle('focus', pur.focused === p.id || purFire === p.id);
         p.el.classList.toggle('frozen', pur.frozen);
       }
+      // очень уверенный выбор: кадры окна — точные места взгляда (на точке), подстраиваем калибровку
+      const tg = purFire && pur.lastPick && pur.lastPick.score > 0.9 ? tgs.find((x) => x.id === purFire) : null;
+      if (tg && calibrator.ready) {
+        const pairs = featBuf.filter((b) => b.t > s.t - pur.opts.windowMs).map((b) => ({ ...pur.dotAt(tg, b.t - 60), f: b.f }));
+        calibrator.addPursuit(pairs);
+        saveCalibration();
+      }
+      if (purFire) featBuf = [];
       // оценки целей — в данные для Claude, чтобы подобрать пороги по записям
       if (purFire || s.t - lastPurLog > 1000) {
         const sc = Object.fromEntries([...pur.scores].map(([k, v]) => [k, Math.round(v * 100) / 100]));
@@ -1604,6 +1617,18 @@ function showTilesGame() {
       return;
     }
     // выбор медленным морганием: плитка должна быть выделена хотя бы полсекунды до моргания
+    // при слежении за точкой: закрыть глаза на секунду в шаге «Сделать ход?» — подтвердить
+    if (profile.blink && pursuitOn && ctl.phase === 'confirm') {
+      if (s.status === 'blink') blinkStart ??= s.t;
+      else if (blinkStart !== null) {
+        const dur = s.t - blinkStart;
+        blinkStart = null;
+        if (s.status === 'ok' && dur >= 800 && dur <= 2500) {
+          onActivate('confirm', null);
+          return;
+        }
+      }
+    }
     if (profile.blink && !pursuitOn && !fire) {
       if (s.status === 'blink') {
         if (blinkStart === null) {

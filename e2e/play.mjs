@@ -451,7 +451,7 @@ async function arm(page, off = { x: 0, y: 0 }) {
   await page.waitForFunction(() => window.__game.game.history().length === 2, null, { timeout: 20000 });
   check(true, 'ход сделан слежением со сдвигом взгляда 170 px, чёрные ответили');
   check(await page.evaluate(() => (window.__session.pursuit ?? []).some((x) => x.pick === 'confirm')), 'оценки целей записаны в данные для Claude');
-  await page.waitForSelector('#tile-undo .pdot', { timeout: 20000 });
+  await page.waitForSelector('#tile-go .pdot', { timeout: 20000 });
   check(await page.locator('.piece.ghost').count() <= 1, 'ход соперника — фигура едет плавно');
   await settle();
   check(await follow('#tile-pause'), 'слежение за «Пауза» открывает паузу');
@@ -622,8 +622,15 @@ async function arm(page, off = { x: 0, y: 0 }) {
   await page.screenshot({ path: out + 'choose-color.png' });
   // «Чёрными» — следить за светом по рамке правой половины
   await page.waitForTimeout(2100);
-  for (let k = 0; k < 400 && !(await page.locator('.countdown').count()); k++) {
+  for (let k = 0; k < 400 && !/Играть/.test(await page.locator('.summary').innerText({ timeout: 200 }).catch(() => '')); k++) {
     const b = await page.locator('.half:not(.primary) .pdot').boundingBox({ timeout: 200 }).catch(() => null);
+    if (b) await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.waitForTimeout(25);
+  }
+  check(/Играть чёрными/.test(await page.locator('.summary').innerText()), 'после выбора — подтверждение «Играть чёрными?» или «Назад»');
+  await page.waitForTimeout(2100);
+  for (let k = 0; k < 400 && !(await page.locator('.countdown').count()); k++) {
+    const b = await page.locator('.half.primary .pdot').boundingBox({ timeout: 200 }).catch(() => null);
     if (b) await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
     await page.waitForTimeout(25);
   }

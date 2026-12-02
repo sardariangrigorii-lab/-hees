@@ -33,9 +33,15 @@ export function arrangeFrames(geos: FrameGeo[], periodMs: number): { phase: numb
     }),
   );
   const win = (a: number[], s: number) => { const o: number[] = []; for (let i = 0; i < W; i++) o.push(a[(s + i) % N]); return o; };
-  const score = (gx: number[], gy: number[], dx: number[], dy: number[], g: FrameGeo) => {
-    const rx = pearson(gx, dx), ry = pearson(gy, dy);
-    return Math.min(rx, ry) < 0.5 ? Math.min(rx, ry) : (rx * g.hw + ry * g.hh) / (g.hw + g.hh);
+  // взгляд следит за A; ось, по которой A почти стоит, — один шум веб-камеры:
+  // по ней совпадение с B случайно, поэтому B отличается от A только по осям, где A движется
+  const sd = (a: number[]) => { const m = a.reduce((q, v) => q + v, 0) / a.length; return Math.sqrt(a.reduce((q, v) => q + (v - m) ** 2, 0) / a.length); };
+  const score = (gx: number[], gy: number[], dx: number[], dy: number[]) => {
+    const sx = sd(gx), sy = sd(gy), mx = Math.max(sx, sy, 1e-6);
+    const r: number[] = [];
+    if (sx > 0.25 * mx) r.push(pearson(gx, dx));
+    if (sy > 0.25 * mx) r.push(pearson(gy, dy));
+    return Math.min(...r);
   };
   // цена пары настроек: худшее окно (взгляд за A засчитан B или наоборот) плюс накладка рядом
   const cache = new Map<string, number>();
@@ -47,7 +53,7 @@ export function arrangeFrames(geos: FrameGeo[], periodMs: number): { phase: numb
     let worst = -1, near = 0;
     for (let s = 0; s < N; s += 2) {
       const ax = win(A.xs, s), ay = win(A.ys, s), bx = win(B.xs, s), by = win(B.ys, s);
-      worst = Math.max(worst, score(ax, ay, bx, by, geos[b]), score(bx, by, ax, ay, geos[a]));
+      worst = Math.max(worst, score(ax, ay, bx, by), score(bx, by, ax, ay));
     }
     for (let i = 0; i < N; i++) if (Math.hypot(A.xs[i] - B.xs[i], A.ys[i] - B.ys[i]) < NEAR_PX) near++;
     const c = worst + (10 * near) / N;

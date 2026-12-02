@@ -16,6 +16,14 @@ page.on('pageerror', (e) => errors.push('pageerror ' + e));
 page.on('console', (m) => m.type() === 'error' && errors.push('console ' + m.text()));
 let failed = 0; const check = (ok, msg) => { console.log(`${ok ? '✓' : '✗'} ${msg}`); if (!ok) failed++; };
 const OFF = { x: 40, y: 30 };
+// SHOTS=1: снимки всех экранов для просмотра дизайна (каждый — один раз)
+const shotsDone = new Set();
+await mkdir(out + 'screens/', { recursive: true });
+async function shot(name) {
+  if (!process.env.SHOTS || shotsDone.has(name)) return;
+  shotsDone.add(name);
+  await page.screenshot({ path: out + 'screens/' + name + '.png' }).catch(() => {});
+}
 async function followSel(sel, ms = 15000) {
   const n0 = await page.evaluate(() => (window.__session.pursuit ?? []).length);
   const t0 = Date.now();
@@ -32,18 +40,23 @@ async function followSel(sel, ms = 15000) {
 async function setupFlow(label) {
   // главная → «Старт» → отсчёт → точки → обвод → выбор цвета
   check(await page.isVisible('.start-big'), `${label}: главная с кнопкой «Старт»`);
+  await shot('01-home');
   await page.click('.start-big');
   const digits = new Set(); let restarts = 0, last = null;
   const t0 = Date.now(); let sawDots = 0, sawTrial = false;
   while (Date.now() - t0 < 200000) {
     const d = await page.locator('p.big.digits').innerText({ timeout: 100 }).catch(() => null);
+    if (d) await shot('02-countdown');
     if (d) { if (last !== null && Number(d) > Number(last)) restarts++; last = d; digits.add(d); }
     if (await page.locator('.follow-trial').count()) {
       sawTrial = true;
+      if (await page.locator('.follow-trial .following').count()) await shot('04-trace');
+      if (await page.locator('.follow-trial .trial-ok').count()) await shot('05-trace-done');
       const b = (await page.locator('.follow-trial .pdot').count()) ? await page.locator('.follow-trial .pdot').boundingBox({ timeout: 200 }).catch(() => null) : null;
       if (b) await page.mouse.move(b.x + b.width / 2 + OFF.x / 2, b.y + b.height / 2 + OFF.y / 2);
     } else if (await page.locator('.calib-dot:visible').count()) {
       sawDots++;
+      if (sawDots > 20) await shot('03-dots');
       const b = await page.locator('.calib-dot').boundingBox({ timeout: 200 }).catch(() => null);
       if (b) await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
     } else if (await page.locator('.halves .pdot').count()) break;
@@ -59,14 +72,23 @@ async function setupFlow(label) {
 }
 async function pickColor(side) {
   await page.waitForTimeout(2100);
-  const sel = side === 'b' ? '.half:not(.primary)' : '.half.primary';
-  for (let k = 0; k < 600 && !(await page.locator('.countdown').count()); k++) {
-    const b = await page.locator(`${sel} .pdot`).boundingBox({ timeout: 200 }).catch(() => null);
-    if (b) await page.mouse.move(b.x + b.width / 2 + OFF.x, b.y + b.height / 2 + OFF.y);
-    await page.waitForTimeout(25);
-  }
+  const follow = async (sel, until) => {
+    for (let k = 0; k < 600 && !(await until()); k++) {
+      const b = await page.locator(`${sel} .pdot`).boundingBox({ timeout: 200 }).catch(() => null);
+      if (b) await page.mouse.move(b.x + b.width / 2 + OFF.x, b.y + b.height / 2 + OFF.y);
+      await page.waitForTimeout(25);
+    }
+  };
+  const summary = () => page.locator('.summary').innerText({ timeout: 200 }).catch(() => '');
+  await follow(side === 'b' ? '.half:not(.primary)' : '.half.primary', async () => /Играть/.test(await summary()));
+  const want = side === 'b' ? 'чёрными' : 'белыми';
+  check((await summary()).includes('Играть ' + want), `подтверждение цвета: «Играть ${want}?» или «Назад»`);
+  await page.waitForTimeout(400);
+  await shot('06b-color-confirm');
+  await page.waitForTimeout(1800);
+  await follow('.half.primary', () => page.locator('.countdown').count());
   const seen = [];
-  for (let k = 0; k < 50; k++) { const t = await page.locator('.countdown').innerText({ timeout: 100 }).catch(() => null); if (t && seen[seen.length - 1] !== t) seen.push(t); if (await page.evaluate(() => !!document.querySelector('.game'))) break; await page.waitForTimeout(100); }
+  for (let k = 0; k < 50; k++) { const t = await page.locator('.countdown').innerText({ timeout: 100 }).catch(() => null); if (t) await shot('07-countdown-game'); if (t && seen[seen.length - 1] !== t) seen.push(t); if (await page.evaluate(() => !!document.querySelector('.game'))) break; await page.waitForTimeout(100); }
   check(seen.join('') === '321' || seen.join('') === '21', `отсчёт перед партией: ${seen.join(' ')}`);
   await page.waitForFunction(() => !!window.__game, null, { timeout: 8000 }).catch(() => {});
 }
@@ -74,6 +96,8 @@ async function arm() {
   await page.waitForSelector('#tile-go .pdot, .sector .pdot', { timeout: 25000 }).catch(() => {});
   if (!(await page.locator('#tile-go').count())) return;
   check(!(await page.locator('.sector').count()), 'пока думаете — доска спокойная, только «Ходить»');
+  await page.waitForTimeout(800);
+  await shot('08-calm');
   check((await followSel('#tile-go')) === 'go', '«Ходить» включает четверти');
   await page.waitForTimeout(1300);
 }
@@ -82,30 +106,38 @@ async function makeMove(label) {
   await page.waitForFunction(() => window.__game.phase === 'piece', null, { timeout: 25000 });
   await arm();
   const sid = await page.evaluate(() => document.querySelector('.sector .pdot').parentElement.id);
+  await shot('09-quarters');
   const p1 = await followSel('#' + sid);
   check(p1 === 'sector:' + sid.slice(7), `${label}: четверть ${sid} (${p1})`);
   await page.waitForTimeout(1300);
   let s = await st();
+  await page.waitForTimeout(600);
+  await shot('10-pieces-halves');
   // фигура (может быть «Ещё»)
   const tid = await page.evaluate(() => document.querySelector('.tiles-grid .tile[id^="tile-grp"], .tiles-grid .tile[id^="tile-piece"], .tiles-grid .tile[id^="tile-move"]')?.id);
   const p2 = await followSel('#' + tid);
   check(!!p2 && p2 !== 'back', `${label}: плитка ${tid} (${p2})`);
+  if (!p2 || p2 === 'back') console.log(JSON.stringify(await page.evaluate(() => ({ log: (window.__session.pursuit ?? []).slice(-6), tg: window.__pur.targets?.map((t) => [t.id, Math.round(t.cx), Math.round(t.cy), Math.round(t.hw), Math.round(t.hh), t.dir, +t.phase.toFixed(2), Math.round(t.periodMs)]) }))));
   for (let k = 0; k < 8; k++) {
     await page.waitForTimeout(1300);
     s = await st();
     if (s.ph === 'confirm') break;
+    await page.waitForTimeout(600);
+    if (s.step === 'piece') await shot('10b-pieces-last');
+    if (s.step === 'move') await shot('11-squares');
     const id = await page.evaluate(() => document.querySelector('.tiles-grid .tile[id^="tile-grp"], .tiles-grid .tile[id^="tile-move"], .tiles-grid .tile[id^="tile-piece"], .tiles-grid .tile[id^="tile-sector"]')?.id);
     if (!id) break;
     await followSel('#' + id);
   }
   check((await st()).ph === 'confirm', `${label}: дошли до «Подтвердить»`);
   await page.waitForTimeout(1300);
+  await shot('12-confirm');
   const h0 = (await st()).h;
   const p3 = await followSel('#tile-confirm');
   check(p3 === 'confirm', `${label}: подтверждение (${p3})`);
   let ghost = false;
   const t0 = Date.now();
-  while (Date.now() - t0 < 20000) { if (await page.locator('.piece.ghost').count()) ghost = true; const s2 = await st(); if (s2.h >= h0 + 2 && s2.ph === 'piece') break; await page.waitForTimeout(50); }
+  while (Date.now() - t0 < 20000) { if (await page.locator('.piece.ghost').count()) { ghost = true; await shot('12b-opponent-move'); } const s2 = await st(); if (s2.h >= h0 + 2 && s2.ph === 'piece') break; await page.waitForTimeout(50); }
   check((await st()).h >= h0 + 2, `${label}: ход сделан, соперник ответил`);
   check(ghost, `${label}: фигуры едут плавно`);
 }
@@ -114,6 +146,8 @@ await page.addInitScript(() => { if (!sessionStorage.getItem('keep')) localStora
 await page.goto(base + '?synthetic=1&blinks=1&snoise=0.006');
 await setupFlow('первый запуск');
 await page.screenshot({ path: out + 'j-color.png' });
+await page.waitForTimeout(2200);
+await shot('06-color');
 await pickColor('b');
 let s = await st();
 await page.waitForFunction(() => window.__game.game.history().length === 1, null, { timeout: 15000 }).catch(() => {});
@@ -151,6 +185,9 @@ await page.waitForTimeout(1300);
 check(await page.isVisible('#tile-go') && !(await page.locator('.sector').count()), 'снова спокойная доска и «Ходить»');
 // «Вернуть ход»
 const h1 = (await st()).h;
+check(!(await page.locator('#tile-undo').count()), 'на спокойной доске только «Ходить» и «Пауза»');
+check((await followSel('#tile-pause')) === 'pause', '«Вернуть ход» — через «Паузу»');
+await page.waitForTimeout(1300);
 const pu = await followSel('#tile-undo');
 await page.waitForTimeout(1500);
 check(pu === 'undo' && (await st()).h === h1 - 2, `«Вернуть ход» (${pu}, ходов ${h1} → ${(await st()).h})`);
@@ -159,9 +196,12 @@ await page.waitForTimeout(1000);
 check((await followSel('#tile-pause')) === 'pause', '«Пауза» сработала');
 await page.waitForTimeout(1300);
 check((await st()).ph === 'paused', 'пауза открылась');
+await page.waitForTimeout(600);
+await shot('13-pause');
 for (let k = 0; k < 6 && !(await page.isVisible('#tile-new')); k++) { await followSel('#tile-more'); await page.waitForTimeout(1300); }
 check((await followSel('#tile-new')) === 'new', '«Новая партия»');
 await page.waitForTimeout(1300);
+await shot('14-new-game-confirm');
 check((await followSel('#tile-new-yes')) === 'new-yes', 'подтверждение новой партии');
 await page.waitForSelector('.halves .pdot', { timeout: 5000 }).catch(() => {});
 check(await page.isVisible('.halves'), 'новая партия — снова выбор цвета');

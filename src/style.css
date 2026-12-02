@@ -171,8 +171,8 @@ svg.arrow { position: absolute; inset: 0; width: 100%; height: 100%; pointer-eve
 .sq.threat { box-shadow: inset 0 0 0 5px rgba(224, 96, 90, .95); }
 .sq.threat.peek { box-shadow: inset 0 0 0 5px rgba(224, 96, 90, .95), inset 0 0 0 999px rgba(76, 195, 138, .28); }
 /* ход чёрных — голубая стрелка, отличается от жёлтой стрелки своего хода */
-.arrow-line.bot { stroke: rgba(111, 182, 255, .85); }
-.arrow-head.bot { fill: rgba(111, 182, 255, .95); }
+.arrow-line.bot { stroke: rgba(47, 111, 214, .45); stroke-width: .1; }
+.arrow-head.bot { fill: rgba(47, 111, 214, .5); }
 
 /* «думаю»: игрок смотрит на доску, плитки ждут */
 .thinking-badge { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); padding: 6px 14px; border-radius: 10px;

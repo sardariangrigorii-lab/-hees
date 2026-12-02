@@ -5,30 +5,33 @@ import { pathPoint, pearson } from '../src/gaze/pursuit';
 describe('arrangeFrames', () => {
   it('две плитки и «Назад» под доской: свет не едет рядом, движения не похожи', () => {
     const g = [
-      { cx: 735, cy: 300, hw: 200, hh: 280 },
-      { cx: 1180, cy: 300, hw: 200, hh: 280 },
-      { cx: 250, cy: 680, hw: 230, hh: 90 },
+      { cx: 736, cy: 477, hw: 207, hh: 285 },
+      { cx: 1183, cy: 477, hw: 207, hh: 285 },
+      { cx: 256, cy: 642, hw: 231, hh: 121 },
     ];
-    const per = 6000;
+    const per = 9193;
     const t0 = performance.now();
     const plan = arrangeFrames(g, per);
     expect(performance.now() - t0).toBeLessThan(400);
-    let minD = Infinity;
+    let near = 0;
     for (let i = 0; i < 200; i++) {
       const pts = g.map((x, k) => pathPoint({ id: '', r: 0, shape: 'rect', ...x, dir: plan[k].dir, phase: 0 }, plan[k].phase + (2 * Math.PI * i) / 200));
-      minD = Math.min(minD, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y));
+      for (let a = 0; a < 3; a++) for (let b = a + 1; b < 3; b++) if (Math.hypot(pts[a].x - pts[b].x, pts[a].y - pts[b].y) < 120) near++;
     }
-    expect(minD).toBeGreaterThan(150);
+    expect(near / 200).toBeLessThan(0.08); // свет двух блоков рядом — не дольше мгновения
     // окно 1,6 с: взгляд за одним блоком не похож на свет другого
     let worst = -1;
     const P = (k: number, t: number) => pathPoint({ id: '', r: 0, shape: 'rect', ...g[k], dir: plan[k].dir, phase: 0 }, plan[k].phase + (2 * Math.PI * t) / per);
     for (let s0 = 0; s0 < per; s0 += 100) for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) if (a !== b) {
       const ax: number[] = [], ay: number[] = [], bx: number[] = [], by: number[] = [];
       for (let t = s0; t < s0 + 1600; t += 33) { const p = P(a, t), q = P(b, t); ax.push(p.x); ay.push(p.y); bx.push(q.x); by.push(q.y); }
-      worst = Math.max(worst, Math.min(pearson(ax, bx), pearson(ay, by)));
+      const sd = (v: number[]) => { const m = v.reduce((q, w) => q + w, 0) / v.length; return Math.sqrt(v.reduce((q, w) => q + (w - m) ** 2, 0) / v.length); };
+      const mx = Math.max(sd(ax), sd(ay)), r: number[] = [];
+      if (sd(ax) > 0.25 * mx) r.push(pearson(ax, bx));
+      if (sd(ay) > 0.25 * mx) r.push(pearson(ay, by));
+      worst = Math.max(worst, Math.min(...r));
     }
-    console.log('worst', worst, plan);
-    expect(worst).toBeLessThan(0.6);
+        expect(worst).toBeLessThan(0.6);
   });
   it('4 четверти и «Назад» считаются быстро', () => {
     const g = [

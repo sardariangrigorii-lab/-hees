@@ -281,7 +281,7 @@ describe('крупный режим: доска по четвертям, пли�
     expect(ids(flow).sort()).toEqual(['back', 'move:f3', 'move:h3']);
     flow.activate('move:f3');
     expect(ctl.phase).toBe('confirm');
-    expect(flow.tiles().options.map((x) => [x.id, !!x.wide])).toEqual([['confirm', true], ['back', false], ['pause', false]]);
+    expect(flow.tiles().options.map((x) => [x.id, !!x.wide])).toEqual([['confirm', true], ['back', true]]);
     flow.activate('back');
     expect(ids(flow)).toContain('move:f3');
   });
@@ -401,6 +401,6 @@ describe('вероятные ходы и «Вернуть ход» на виду
     flow.activate('piece:g1');
     flow.activate('move:f3');
     expect(ctl.phase).toBe('confirm');
-    expect(ids(flow)).toEqual(['confirm', 'back', 'pause']);
+    expect(ids(flow)).toEqual(['confirm', 'back']);
   });
 });

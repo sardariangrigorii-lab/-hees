@@ -451,8 +451,9 @@ export class TileFlow {
       const { selected, dest } = this.ctl;
       return {
         // при слежении «Подтвердить» — свет вдоль правого края экрана, в середине только доска со стрелкой
-        items: this.edges ? [] : [{ id: 'confirm', label: 'Подтвердить', sub: `${selected}–${dest}`, squares: [selected!, dest!], arrow: { from: selected!, to: dest! }, primary: true, wide: true }],
-        reserved: this.edges ? [] : [{ ...back, sub: 'другой ход' }, pause],
+        items: this.edges ? [] : [{ id: 'confirm', label: 'Подтвердить', sub: `${GLYPH[this.ctl.game.get(selected as any)?.type ?? 'p']} ${selected} → ${dest}`, squares: [selected!, dest!], arrow: { from: selected!, to: dest! }, primary: true, wide: true }],
+        // только «Да» и «Назад»: пауза здесь не нужна, и две цели узнаются надёжнее трёх
+        reserved: this.edges ? [] : [{ ...back, sub: 'выбрать другой ход', wide: true }],
       };
     }
     if (ph === 'bot') return { items: this.botFailed ? [{ id: 'retry-bot', label: 'Повторить', sub: 'ответ соперника', squares: [], primary: true }] : [], reserved: this.botFailed && !this.edges ? [pause] : [] };
@@ -463,7 +464,7 @@ export class TileFlow {
     const canUndo = this.ctl.game.history().length >= 2;
     if (this.step === 'type' && this.awaitGo) {
       // доска спокойная, пока игрок думает; одна большая кнопка включает выбор четверти
-      return { items: [{ id: 'go', label: 'Ходить', sub: 'когда будете готовы', squares: [], primary: true, wide: true }], reserved: [...(canUndo ? [undo] : []), pause] };
+      return { items: [{ id: 'go', label: 'Ходить', sub: 'когда будете готовы', squares: [], primary: true, wide: true }], reserved: [{ ...pause, wide: true }] }; // «Вернуть ход» — в паузе: здесь только 2 цели
     }
     if (this.step === 'type') {
       // на доске — четверти; справа — лучшие ходы одним выбором и «Вернуть ход»

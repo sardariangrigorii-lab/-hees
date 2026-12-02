@@ -678,18 +678,11 @@ function startScreen() {
 }
 
 /** Выбор «белые или чёрные», потом новая партия с отсчётом 3, 2, 1. */
-function chooseColor(fresh = true) {
-  void fresh;
-  const pick = (side: 'left' | 'right') => {
-    handler = null;
-    const c = side === 'left' ? 'w' : 'b';
-    profile.color = profile.playing = c;
-    storage.set(SAVE_KEY, '');
-    tilesSession = null; // всегда новая партия за выбранный цвет
-    saveProf();
-    countdown().then(showGame);
-  };
-  halvesScreen('<b>Чем играете?</b>', ['Белыми', 'Следите за светом по рамке'], ['Чёрными', 'Следите за светом по рамке'], pick);
+/** Две половины экрана со светом по рамке; выбор слежением (или взглядом/мышью). Первые 2 с не засчитываются. */
+function pursuitHalves(title: string, left: [string, string], right: [string, string], onPick: (side: 'left' | 'right') => void) {
+  let done = false;
+  const once = (side: 'left' | 'right') => { if (done) return; done = true; handler = null; onPick(side); };
+  halvesScreen(title, left, right, once);
   let h = handler;
   handler = null;
   if (profile.select === 'pursuit') {
@@ -701,10 +694,15 @@ function chooseColor(fresh = true) {
       e.append(d);
       return d;
     });
+    // фазы и стороны подобраны, чтобы движения света двух половин никогда не были похожи
+    const r0 = halves.map((e) => e.getBoundingClientRect());
+    const f0 = r0.map((r) => framePath(r, 16));
+    const period = Math.max(...f0.map((f) => f.periodMs));
+    const plan = arrangeFrames(r0.map((r, i) => ({ cx: r.left + r.width / 2, cy: r.top + r.height / 2, hw: f0[i].hw, hh: f0[i].hh })), period);
     const tgs = () =>
       halves.map((e, i) => {
         const r = e.getBoundingClientRect();
-        return { id: i ? 'right' : 'left', cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'rect' as const, ...framePath(r, 16), dir: i ? -1 : 1, phase: i ? Math.PI : 0, rect: r };
+        return { id: i ? 'right' : 'left', cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'rect' as const, ...framePath(r, 16), periodMs: period, dir: plan[i].dir, phase: plan[i].phase, rect: r };
       });
     const loop = () => {
       if (!halves[0].isConnected) return;
@@ -722,16 +720,34 @@ function chooseColor(fresh = true) {
       const b = pur.best;
       halves.forEach((e, i) => e.classList.toggle('following', !!b && b.id === (i ? 'right' : 'left') && b.score > 0.6));
       if (fire) {
+        (sessionData.colorPicks ??= [] as unknown[]) && (sessionData.colorPicks as unknown[]).push({ title, fire, sc: Object.fromEntries(pur.scores) });
         halves[fire === 'left' ? 0 : 1].classList.add('picked');
         handler = null;
-        setTimeout(() => pick(fire as 'left' | 'right'), 500);
+        setTimeout(() => once(fire as 'left' | 'right'), 500);
       }
     };
   }
-  // взгляд ещё на последней цели настройки — первые 2 секунды выбор не засчитывается
+  // взгляд ещё на прошлой цели — первые 2 секунды выбор не засчитывается
   setTimeout(() => {
-    if (handler === null && document.querySelector('.halves')) handler = h;
+    if (handler === null && !done && document.querySelector('.halves')) handler = h;
   }, 2000);
+}
+
+function chooseColor(fresh = true) {
+  void fresh;
+  pursuitHalves('<b>Чем играете?</b>', ['Белыми', 'Следите за светом по рамке'], ['Чёрными', 'Следите за светом по рамке'], (side) => {
+    const c = side === 'left' ? 'w' : 'b';
+    const name = c === 'w' ? 'белыми' : 'чёрными';
+    // подтверждение: случайный выбор не начинает партию не тем цветом
+    pursuitHalves(`<b>Играть ${name}?</b>`, ['Подтвердить', `играть ${name}`], ['Назад', 'выбрать другой цвет'], (ans) => {
+      if (ans === 'right') return chooseColor();
+      profile.color = profile.playing = c;
+      storage.set(SAVE_KEY, '');
+      tilesSession = null; // всегда новая партия за выбранный цвет
+      saveProf();
+      countdown().then(showGame);
+    });
+  });
 }
 
 /** Отсчёт перед партией: только крупные цифры 3, 2, 1. */
@@ -1652,8 +1668,8 @@ function showTilesGame() {
       if (flow.suggest && flow.showStar && flow.step === 'type') help = 'Плитка со звёздочкой — совет. Можно выбрать любую другую. ' + help;
     } else if (ph === 'promo') step = 'Во что превратить пешку?';
     else if (ph === 'confirm') {
-      step = `Шаг 4. Сделать ход ${ctl.selected}–${ctl.dest}?`;
-      help = 'Посмотрите на зелёную «Подтвердить» и держите взгляд чуть дольше обычного. «Назад» — выбрать другую клетку.';
+      step = `Ход: ${pieceName(ctl.selected).toLowerCase()} → ${ctl.dest}?`;
+      help = profile.select === 'pursuit' ? 'Стрелка на доске показывает ход. Следите за светом вокруг «Подтвердить». Передумали — «Назад».' : 'Посмотрите на зелёную «Подтвердить» и держите взгляд чуть дольше обычного. «Назад» — выбрать другую клетку.';
     } else if (ph === 'bot') {
       step = T.botFailed ? `${opp} не ответили — сбой программы.` : `${opp} думают…`;
       help = T.botFailed ? `Ваш ход сохранён. Посмотрите на «Повторить», и ${opp.toLowerCase()} походят.` : 'Подождите несколько секунд.';
@@ -1696,7 +1712,7 @@ function showTilesGame() {
     }
     if (flow.awaitGo) {
       step = 'Ваш ход. Думайте сколько нужно.';
-      help = 'Когда будете готовы — следите за светом вокруг «Ходить», и на доске включатся четверти.';
+      help = 'Пока вы смотрите на доску, ничего не выбирается. Готовы — следите за светом вокруг «Ходить».';
     }
     return { step, help };
   }
@@ -1715,6 +1731,7 @@ function showTilesGame() {
       return { id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'rect' as const, ...framePath(r, p.el.classList.contains('sector') ? 16 : 9), ...(p.periodMs ? { periodMs: p.periodMs } : {}), dir: p.dir, phase: p.phase, rect: r, p };
     });
   }
+  (window as any).__purTg = () => purTargets().map((tg) => { const d = pur.dot(tg, performance.now()); const b = tg.p.dot.getBoundingClientRect(); return [tg.id, Math.round(d.x), Math.round(d.y), Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2), tg.p.dot.isConnected]; });
   function placeDots(t: number) {
     for (const tg of purTargets()) {
       const d = pur.dot(tg, t);

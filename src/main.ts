@@ -9,7 +9,7 @@ import { percentile } from './gaze/regression';
 import { Tracker } from './gaze/tracker';
 import { SyntheticTracker } from './gaze/synthetic';
 import { FILES, GameController } from './game/controller';
-import { issueUrl } from './report';
+import { issueUrl, issuePaste } from './report';
 import { NAME, TileFlow, type Tile } from './game/tiles';
 import { addGame, HINTS_LABEL, LEVEL_LABEL, loadHistory, loadProfile, removeLastGame, saveProfile, SIZE_LABEL, SPEEDS, summary, winStreak } from './profile';
 import { biggerSize, chooseTileSize, headCanMove, tileBox, tilesGeometry } from './game/layout';
@@ -538,7 +538,7 @@ function sendButton(): HTMLElement {
     const w = window.open('about:blank', '_blank');
     try {
       const L = gameLayout();
-      const url = await issueUrl({
+      const input = {
         screen: { w: innerWidth, h: innerHeight, dpr: devicePixelRatio },
         camera: tracker ? { w: tracker.video.videoWidth, h: tracker.video.videoHeight } : null,
         cell: L.cell,
@@ -549,10 +549,23 @@ function sendButton(): HTMLElement {
         accuracy: sessionData.accuracy ?? null,
         calibLog: calibLog,
         userAgent: navigator.userAgent,
-      });
+      };
+      let url: string;
+      let pasted = false;
+      try {
+        url = await issueUrl(input);
+      } catch {
+        // Too much for a link: copy the data and open an empty issue to paste into.
+        const paste = await issuePaste(input);
+        await navigator.clipboard.writeText(paste.body);
+        url = paste.url;
+        pasted = true;
+      }
       if (w) w.location.href = url;
       else location.href = url;
-      b.textContent = 'Открыто на GitHub — нажмите там Submit';
+      b.textContent = pasted
+        ? 'Данные скопированы — на GitHub вставьте их (Cmd+V) в поле и нажмите Submit'
+        : 'Открыто на GitHub — нажмите там Submit';
     } catch (err) {
       w?.close();
       b.textContent = 'Не получилось, скачайте файл';

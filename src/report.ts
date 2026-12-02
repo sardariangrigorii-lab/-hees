@@ -3,7 +3,9 @@
 // Данные сжимаются (gzip + base64), в них нет видео и картинок — только числа признаков глаз.
 
 export const REPO = 'sardariangrigorii-lab/-hees';
-const MAX_URL = 7800;
+// GitHub answers "Whoops, something went wrong!" to new-issue links with a long
+// prefilled body, so the link stays short; bigger data goes through the clipboard.
+const MAX_URL = 2500;
 
 export interface ReportPoint {
   x: number;
@@ -32,7 +34,7 @@ function pick<T>(arr: T[], n: number): T[] {
 }
 
 /** Признаки округляются до 1e-4 и записываются целыми числами — так данные сжимаются в разы. */
-export function compact(r: ReportInput, perPoint: number) {
+export function compact(r: ReportInput, perPoint: number, lean = false) {
   const pts = (list: ReportPoint[]) =>
     list.map((p) => [Math.round(p.x), Math.round(p.y), pick(p.features, perPoint).map((f) => f.map((v) => Math.round(v * 1e4)))]);
   return {
@@ -43,8 +45,8 @@ export function compact(r: ReportInput, perPoint: number) {
     cell: r.cell,
     sel: r.selection,
     vm: r.validationMedians.map((v) => Math.round(v)),
-    acc: r.accuracy,
-    log: r.calibLog,
+    acc: lean ? null : r.accuracy,
+    log: lean ? null : r.calibLog,
     ua: r.userAgent,
     cal: pts(r.calibration),
     val: pts(r.validation),
@@ -61,17 +63,35 @@ async function gzipBase64(text: string): Promise<string> {
   return btoa(s);
 }
 
+function issueTitle(): string {
+  return `Калибровка ${new Date().toLocaleString('ru-RU')}`;
+}
+
+function issueBody(data: string): string {
+  return 'Данные калибровки из игры «Шахматы взглядом». Только числа признаков глаз, без видео.\n' +
+    'Нажмите **Submit new issue** внизу, больше ничего делать не нужно.\n\n' +
+    '```gaze-data\n' + data + '\n```\n';
+}
+
+function newIssueUrl(title: string, body?: string): string {
+  return `https://github.com/${REPO}/issues/new?title=${encodeURIComponent(title)}` +
+    (body === undefined ? '' : `&body=${encodeURIComponent(body)}`);
+}
+
 /** Строит ссылку на новую заявку; если данные не влезают в адрес, берёт меньше кадров на точку. */
 export async function issueUrl(r: ReportInput): Promise<string> {
-  const title = `Калибровка ${new Date().toLocaleString('ru-RU')}`;
-  for (const perPoint of [16, 12, 8, 6, 4, 3, 2]) {
-    const data = await gzipBase64(JSON.stringify(compact(r, perPoint)));
-    const body =
-      'Данные калибровки из игры «Шахматы взглядом». Только числа признаков глаз, без видео.\n' +
-      'Нажмите **Submit new issue** внизу, больше ничего делать не нужно.\n\n' +
-      '```gaze-data\n' + data + '\n```\n';
-    const url = `https://github.com/${REPO}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
-    if (url.length <= MAX_URL) return url;
+  const title = issueTitle();
+  for (const lean of [false, true]) {
+    for (const perPoint of [8, 6, 4, 3, 2, 1]) {
+      const url = newIssueUrl(title, issueBody(await gzipBase64(JSON.stringify(compact(r, perPoint, lean)))));
+      if (url.length <= MAX_URL) return url;
+    }
   }
   throw new Error('данные не помещаются в ссылку');
+}
+
+/** Полные данные для вставки вручную и ссылка на пустую заявку. */
+export async function issuePaste(r: ReportInput): Promise<{ url: string; body: string }> {
+  const body = issueBody(await gzipBase64(JSON.stringify(compact(r, 16))));
+  return { url: newIssueUrl(issueTitle()), body };
 }

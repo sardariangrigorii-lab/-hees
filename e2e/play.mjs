@@ -622,9 +622,13 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   const res = await page.evaluate(() => window.__session.followTrial);
   const ids = Object.keys(res ?? {});
   check(ids.length === 10 && ids.every((k) => res[k].own > 0.8), 'каждая цель узнаётся: ' + ids.map((k) => `${k} ${res[k].own.toFixed(2)}/${res[k].other.toFixed(2)}`).join(', '));
-  check(/Чем играете/.test(await page.locator('.summary').innerText()), 'после настройки — выбор «белыми или чёрными»');
+  check(await page.isVisible('.start-btn'), 'после настройки — большая кнопка «Старт»');
+  await lookAt(page, '.start-btn', 4500);
+  check(/Чем играете/.test(await page.locator('.summary').innerText()), 'после «Старт» — выбор «белыми или чёрными»');
   await page.screenshot({ path: out + 'choose-color.png' });
-  await lookAt(page, '.half:not(.primary)', 3000);
+  await lookAt(page, '.half:not(.primary)', 3500);
+  await page.waitForSelector('.countdown', { timeout: 3000 }).catch(() => {});
+  check(/^[321]$/.test(await page.locator('.countdown').innerText().catch(() => '')), 'отсчёт — только крупные цифры 3, 2, 1');
   await page.waitForFunction(() => window.__game?.player === 'b' && window.__game.game.history().length === 1, null, { timeout: 15000 }).catch(() => {});
   check(await page.evaluate(() => window.__game?.player === 'b' && window.__game.game.history().length === 1), 'взгляд на «Чёрными»: партия за чёрных, белые сходили');
   // в игре: проследить глазами за светом вокруг четверти доски — она выбирается

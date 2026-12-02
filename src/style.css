@@ -276,3 +276,7 @@ textarea.report-text { display: block; width: min(90vw, 640px); height: 90px; ma
 .follow-trial .following { background: rgba(110, 200, 140, .35) !important; box-shadow: inset 0 0 0 4px rgba(140, 220, 160, .9); }
 .follow-trial .picked { background: #155a35 !important; box-shadow: inset 0 0 0 6px #0d3d23; }
 .follow-trial .picked .edge-label { color: #fff; }
+
+.start-screen { grid-template-columns: 1fr; }
+.start-btn div { font-size: 96px; font-weight: 800; }
+.countdown { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 300px; font-weight: 800; color: #fff; }

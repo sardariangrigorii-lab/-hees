@@ -52,8 +52,8 @@ export const DEFAULT_PROFILE: Profile = {
   select: 'pursuit',
   purMin: 0.75,
   purHold: 500,
-  edgeMin: 0.7,
-  edgeFlat: 0.8,
+  edgeMin: 0.65,
+  edgeFlat: 0.7,
   color: 'w',
   playing: 'w',
 };
@@ -92,8 +92,8 @@ export function loadProfile(): Profile {
   if (p.playing !== 'b') p.playing = 'w';
   if (!(p.purMin >= 0.6 && p.purMin <= 0.9)) p.purMin = 0.75;
   if (!(p.purHold >= 400 && p.purHold <= 900)) p.purHold = 500;
-  if (!(p.edgeMin >= 0.6 && p.edgeMin <= 0.75)) p.edgeMin = 0.7; // живой взгляд у краёв экрана редко даёт больше
-  if (!(p.edgeFlat >= 0.8 && p.edgeFlat <= 1)) p.edgeFlat = 0.8;
+  if (!(p.edgeMin >= 0.6 && p.edgeMin <= 0.7)) p.edgeMin = 0.65; // живой взгляд у краёв экрана редко даёт больше
+  if (!(p.edgeFlat >= 0.7 && p.edgeFlat <= 0.8)) p.edgeFlat = 0.7;
   return p;
 }
 

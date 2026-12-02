@@ -569,7 +569,7 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false): Pr
   const tiles = Object.keys(res).filter((k) => !EDGES.includes(k)).map(sc) as number[];
   const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, Math.round(v * 100) / 100));
   // порог — чуть ниже того, что получилось у игрока, но не ниже 0,6: случайные совпадения не проходят
-  if (edges.length === 4 && Math.min(...edges) > 0.5) profile.edgeMin = clamp(Math.min(...edges) - 0.15, 0.6, 0.75);
+  if (edges.length === 4 && Math.min(...edges) > 0.5) profile.edgeMin = clamp(Math.min(...edges) - 0.15, 0.6, 0.7);
   if (tiles.length >= 4 && percentile(tiles, 0.5) > 0.5) profile.purMin = clamp(percentile(tiles, 0.5) - 0.12, 0.6, 0.75);
   saveProf();
   return true;
@@ -622,35 +622,67 @@ async function runFollowSetup() {
     profile.size = chooseTileSize(calibrator.errorP80(), tilesGeometry(innerWidth, innerHeight, profile.side));
     saveProf();
   }
-  chooseColor();
+  startScreen();
 }
 
-/** Выбор «белые или чёрные» перед игрой. Незаконченная партия тем же цветом продолжается. */
-function chooseColor(fresh = false) {
-  const saved = storage.get(SAVE_KEY);
-  const cont = (c: 'w' | 'b') => (saved && profile.playing === c ? ' — продолжить партию' : '');
+/** Главная кнопка «Старт» — одна большая цель на весь экран, выбирается взглядом. */
+function startScreen() {
+  cursorVisible = true;
+  app.replaceChildren();
+  const wrap = el('div', 'halves start-screen');
+  const go = el('button', 'half primary start-btn');
+  go.append(el('div', '', 'Старт'), el('small', '', 'Посмотрите сюда'));
+  wrap.append(go);
+  app.append(wrap);
+  const gt = new GazeTargets();
+  gt.sel.opts.dwellMs = Math.max(dwellMs(), 1500);
+  gt.set(new Map([['start', go]]));
+  const next = () => {
+    handler = null;
+    chooseColor(true);
+  };
+  go.onclick = next;
+  handler = null;
+  // взгляд ещё на последней цели настройки — первые 2 секунды выбор не засчитывается
+  setTimeout(() => {
+    if (handler === null && go.isConnected) handler = (s) => gt.step(s) && next();
+  }, 2000);
+}
+
+/** Выбор «белые или чёрные», потом новая партия с отсчётом 3, 2, 1. */
+function chooseColor(fresh = true) {
+  void fresh;
   halvesScreen(
-    fresh ? '<b>Новая партия.</b><br>Чем играете?' : '<b>Настройка готова.</b><br>Чем играете?',
-    ['Белыми', 'Посмотрите сюда' + cont('w')],
-    ['Чёрными', 'Посмотрите сюда' + cont('b')],
+    '<b>Чем играете?</b>',
+    ['Белыми', 'Посмотрите сюда'],
+    ['Чёрными', 'Посмотрите сюда'],
     (side) => {
       const c = side === 'left' ? 'w' : 'b';
-      profile.color = c;
-      if (fresh || profile.playing !== c) {
-        profile.playing = c;
-        storage.set(SAVE_KEY, '');
-        tilesSession = null; // новая партия за выбранный цвет
-      }
+      profile.color = profile.playing = c;
+      storage.set(SAVE_KEY, '');
+      tilesSession = null; // всегда новая партия за выбранный цвет
       saveProf();
-      showGame();
+      countdown().then(showGame);
     },
   );
-  // взгляд ещё на последней цели настройки — первые 2 секунды выбор не засчитывается
   const h = handler;
   handler = null;
   setTimeout(() => {
     if (handler === null && document.querySelector('.halves')) handler = h;
   }, 2000);
+}
+
+/** Отсчёт перед партией: только крупные цифры 3, 2, 1. */
+async function countdown() {
+  handler = null;
+  cursorVisible = false;
+  app.replaceChildren();
+  const n = el('div', 'countdown');
+  app.append(n);
+  for (const k of ['3', '2', '1']) {
+    n.textContent = k;
+    await sleep(1000);
+  }
 }
 
 async function recordPoints(points: [number, number][], dot: HTMLElement, note: HTMLElement): Promise<PointRecording[]> {
@@ -1229,6 +1261,7 @@ interface TilesSession {
   render: (force?: boolean) => void;
 }
 let tilesSession: TilesSession | null = null;
+let animAt = 0;
 // время игры без перерыва и отметка, когда последний раз предлагали отдых, живут между перерисовками экрана
 const play = {
   activeMs: 0,
@@ -1457,10 +1490,15 @@ function showTilesGame() {
   }
 
   /** Сделанный ход (свой или соперника): фигура плавно, медленно едет с клетки на клетку. */
+  let animatedHere = false;
   function animateLastMove() {
     const ply = ctl.game.history().length;
-    if (ply === T.animPly) return;
+    // экран мог перестроиться сразу после хода (доска стала больше) — тогда ход показывается заново на новом экране
+    const fresh = ply === T.animPly && performance.now() - animAt < 600 && !animatedHere;
+    if (ply === T.animPly && !fresh) return;
     T.animPly = ply;
+    if (!fresh) animAt = performance.now();
+    animatedHere = true;
     const m = ctl.lastMove;
     if (!m) return;
     const fromEl = squares.get(m.from), toEl = squares.get(m.to);
@@ -2462,7 +2500,7 @@ if (settings.mouse) {
     const { dot, note } = calibScreen();
     followTrial(dot, note).then(() => {
       (window as any).__followDone = true;
-      if (params.has('color')) chooseColor();
+      if (params.has('color')) startScreen();
       else showGame();
     });
   } else showGame();

@@ -53,8 +53,8 @@ export const PURSUIT_DEFAULTS: PursuitOpts = {
   holdMs: 500,
   minStdPx: 15,
   freezeMs: 1000,
-  edgeMin: 0.7,
-  edgeFlat: 0.8,
+  edgeMin: 0.65,
+  edgeFlat: 0.7,
   edgeHoldMs: 3000,
   jumpPx: 150,
 };
@@ -115,6 +115,9 @@ export function pathPoint(tg: PursuitTarget, a: number): { x: number; y: number 
 }
 
 /** Где на рамке точка: сторона (для поворота полоски). */
+export let STEADY = 0.3;
+export function setSteady(v: number) { STEADY = v; }
+
 export function onVerticalEdge(tg: PursuitTarget, a: number): boolean {
   const p = pathPoint(tg, a);
   const hw = tg.hw ?? tg.r;
@@ -278,18 +281,25 @@ export class PursuitSelector {
           const k = vd > 0 ? cov / vd : 0;
           // и идёт без остановок: в каждой трети окна взгляд сдвинулся туда же, куда свет
           // (у рамки плитки треть окна приходится на боковую сторону, там по этой оси стоп)
-          // окно делится на 6 частей: в каждой взгляд должен сдвинуться туда же, куда свет.
+          // окно делится на 4 части: в каждой взгляд должен сдвинуться туда же, куда свет.
           // У рамки плитки есть боковая сторона (по этой оси стоп) — там проверка не проходит.
           // Части, где свет у края экрана развернулся и почти стоит, не проверяются: взгляд там отстаёт.
-          const NSEG = 6, nseg = Math.floor(ga.length / NSEG);
+          // концы частей — средние по нескольким кадрам, чтобы шум веб-камеры не ломал проверку
+          const NSEG = 4, nseg = Math.floor(ga.length / NSEG);
+          const avg = (arr: number[], i: number) => {
+            const a0 = Math.max(0, i - 3), a1 = Math.min(arr.length, i + 4);
+            let sum = 0;
+            for (let j = a0; j < a1; j++) sum += arr[j];
+            return sum / (a1 - a0);
+          };
           const seg: [number, number][] = [];
           for (let q = 0; q < NSEG; q++) {
             const a0 = q * nseg, a1 = q === NSEG - 1 ? ga.length - 1 : (q + 1) * nseg;
-            seg.push([da[a1] - da[a0], ga[a1] - ga[a0]]);
+            seg.push([avg(da, a1) - avg(da, a0), avg(ga, a1) - avg(ga, a0)]);
           }
           const maxd = Math.max(...seg.map(([dd]) => Math.abs(dd)));
-          const steady = nseg >= 2 && seg.every(([dd, dg]) => Math.abs(dd) <= Math.max(1, 0.4 * maxd) || (Math.sign(dg) === Math.sign(dd) && Math.abs(dg) > 0.15 * Math.abs(dd)));
-          best = Math.max(best, flat && steady && k > 0.2 && k < 2.5 ? ra : Math.min(ra, 0.2));
+          const steady = nseg >= 2 && seg.every(([dd, dg]) => Math.abs(dd) <= Math.max(1, 0.4 * maxd) || (Math.sign(dg) === Math.sign(dd) && Math.abs(dg) > STEADY * Math.abs(dd)));
+          best = Math.max(best, flat && steady && k > 0.1 && k < 4 ? ra : Math.min(ra, 0.2));
           continue;
         }
         const ry = pearson(gy, dy);
@@ -318,10 +328,14 @@ export class PursuitSelector {
     const ok = !still && top[1] > (strict ? this.opts.edgeMin : this.opts.minScore) && top[1] - (second?.[1] ?? -1) > this.opts.margin;
     if (!ok) {
       // короткий провал (поворот света, моргание) не сбрасывает набранное удержание
-      if (this.leader && t - this.lastOkT < 500) return null;
+      // у края отсчёт долгий (3 с): провал до 2,5 с его не сбрасывает, а только приостанавливает
+      const grace = this.leader && this.targets.find((x) => x.id === this.leader)?.strict ? 2500 : 500;
+      if (this.leader && t - this.lastOkT < grace) return null;
       this.leader = null;
       return null;
     }
+    // отсчёт края стоял, пока слежение не узнавалось, — время провала не засчитывается
+    if (strict && this.leader === top[0] && t - this.lastOkT > 200) this.leaderSince += t - this.lastOkT;
     this.lastOkT = t;
     if (this.leader !== top[0]) {
       this.leader = top[0];

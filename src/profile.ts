@@ -87,7 +87,8 @@ export function loadProfile(): Profile {
   if (oldSpeed && !readStore(KEY)) p.speed = oldSpeed as Profile['speed'];
   if (![6, 4, 1].includes(p.size)) p.size = 6;
   if (![1, 2, 3].includes(p.level)) p.level = 2;
-  if (p.select !== 'dwell') p.select = 'pursuit';
+  // всегда слежение за светом: со старым сохранённым «удержанием взгляда» доска не делилась на четверти
+  p.select = 'pursuit';
   if (p.color !== 'b') p.color = 'w';
   if (p.playing !== 'b') p.playing = 'w';
   if (!(p.purMin >= 0.6 && p.purMin <= 0.9)) p.purMin = 0.75;

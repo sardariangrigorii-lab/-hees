@@ -389,7 +389,6 @@ export class TileFlow {
     if (this.ctl.game.history().length) out.push({ id: 'undo', label: 'Вернуть ход', sub: 'свой и ответ соперника', squares: [] });
     out.push(
       { id: 'color', label: 'Играть за', sub: L.color, squares: [] },
-      { id: 'select', label: 'Как выбирать', sub: L.select, squares: [] },
       { id: 'level', label: 'Сила бота', sub: L.level, squares: [] },
       { id: 'hints', label: 'Подсказки', sub: L.hints, squares: [] },
       { id: 'speed', label: 'Скорость', sub: L.speed, squares: [] },

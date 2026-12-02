@@ -527,8 +527,8 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   // выбор задержкой взгляда — прежний путь с точками
-  await page.addInitScript(() => { if (!location.search.includes('keep')) { localStorage.clear(); localStorage.setItem('chess-gaze-profile', JSON.stringify({ select: 'dwell' })); } });
-  await page.goto(base + '?synthetic=1&dwell=700');
+  await page.addInitScript(() => { if (!location.search.includes('keep')) { localStorage.clear(); } });
+  await page.goto(base + '?synthetic=1&dwell=700&select=dwell');
   await page.click('.start-big'); // главная: сначала большая кнопка «Старт»
   await page.mouse.move(700, 400);
   const until = Date.now() + 90000;
@@ -549,7 +549,7 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   check((await page.evaluate(() => window.__game?.phase)) === 'piece', 'взгляд на «Играть» открывает партию');
   // следующий запуск: калибровка сохранена — только 2 точки проверки и сразу игра
   await page.evaluate(() => sessionStorage.setItem('keep', '1'));
-  await page.goto(base + '?synthetic=1&dwell=700&keep=1');
+  await page.goto(base + '?synthetic=1&dwell=700&keep=1&select=dwell');
   await page.click('.start-big'); // главная: сначала большая кнопка «Старт»
   const t0 = Date.now();
   let sawFull = false;

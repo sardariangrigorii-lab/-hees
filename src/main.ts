@@ -67,6 +67,7 @@ interface GazeSample {
 const calibrator = new Calibrator();
 // профиль игрока: режим, скорость, размер плиток, подсказки — всё сохраняется
 const profile = loadProfile();
+if (params.get('select') === 'dwell') profile.select = 'dwell'; // только для проверок
 const saveProf = () => saveProfile(profile);
 // явное время удержания в адресе (?dwell=…) — выбор удержанием взгляда (отладка, проверки)
 if (settings.dwellMs) profile.select = 'dwell';

@@ -36,7 +36,7 @@ export type Menu = 'main' | 'break' | 'confirm-new';
 /** Действие, которое выполняет сама игра (настройка, перекалибровка и т. п.). */
 export type Action =
   | 'speed' | 'level' | 'hints' | 'size' | 'threats' | 'blink' | 'side'
-  | 'recal' | 'undo' | 'new' | 'level-up' | 'slower' | 'bigger' | 'resume' | 'retry-bot';
+  | 'recal' | 'tune' | 'undo' | 'new' | 'level-up' | 'slower' | 'bigger' | 'resume' | 'retry-bot';
 
 export interface Tile {
   id: string;
@@ -212,7 +212,7 @@ export class TileFlow {
       const out: Tile[] = [{ id: 'resume', label: 'Продолжить', sub: 'когда отдохнёте', squares: [], primary: true }];
       if (o?.slower) out.push({ id: 'slower', label: 'Медленнее', sub: 'дольше держать взгляд', squares: [] });
       if (o?.bigger) out.push({ id: 'bigger', label: 'Плитки крупнее', squares: [] });
-      out.push({ id: 'recal', label: 'Настроить заново', sub: 'калибровка, 1 минута', squares: [] });
+      out.push({ id: 'tune', label: 'Подстроить', sub: '5 точек, полминуты', squares: [] });
       return out;
     }
     const L = this.labels;
@@ -226,7 +226,8 @@ export class TileFlow {
       { id: 'threats', label: 'Угрозы', sub: L.threats, squares: [] },
       { id: 'blink', label: 'Моргание', sub: L.blink, squares: [] },
       { id: 'side', label: 'Плитки', sub: L.side, squares: [] },
-      { id: 'recal', label: 'Настроить заново', sub: 'калибровка', squares: [] },
+      { id: 'tune', label: 'Подстроить', sub: '5 точек, если стало хуже', squares: [] },
+      { id: 'recal', label: 'Полная калибровка', sub: 'около минуты', squares: [] },
       { id: 'new', label: 'Новая партия', squares: [] },
     );
     return out;
@@ -286,6 +287,7 @@ export class TileFlow {
       case 'slower':
       case 'bigger':
       case 'recal':
+      case 'tune':
       case 'retry-bot':
         return { moved: false, action: kind };
       case 'undo':

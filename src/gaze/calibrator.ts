@@ -22,6 +22,19 @@ export function trimPoint(rec: PointRecording): number[][] {
 }
 
 const MAX_ADAPT = 160;
+const MAX_TUNE = 240;
+
+export interface SavedCalibration {
+  v: 1;
+  mode: 'eyes' | 'head';
+  choice: Choice;
+  selection: Selection | null;
+  errors: number[];
+  /** строки [x, y, вес, ...признаки] */
+  base: number[][];
+  tune: number[][];
+  adapt: number[][];
+}
 /** сколько точек из 9 нужно записать, чтобы карте можно было верить */
 export const MIN_POINTS = 6;
 
@@ -35,6 +48,8 @@ const ADAPT_WEIGHT = 0.7;
 export class Calibrator {
   private base: Sample[] = [];
   private adapt: Sample[] = [];
+  /** точки быстрой подстройки (после сдвига головы, при новом запуске): свежие и с большим весом */
+  private tune: Sample[] = [];
   private model: MapModel | null = null;
   private choice: Choice = DEFAULT_CHOICE;
   /** итог выбора карты: какие признаки и какая ошибка «без одной точки» */
@@ -52,6 +67,7 @@ export class Calibrator {
   setCalibration(points: PointRecording[]): void {
     this.base = [];
     this.adapt = [];
+    this.tune = [];
     this.errors = [];
     const per = points.map((p) => ({
       x: p.x,
@@ -74,7 +90,53 @@ export class Calibrator {
   }
 
   private refit() {
-    this.model = fitMap([...this.base, ...this.adapt], this.choice);
+    this.model = fitMap([...this.base, ...this.tune, ...this.adapt], this.choice);
+  }
+
+  /**
+   * Быстрая подстройка по нескольким точкам: они описывают, как игрок сидит сейчас,
+   * поэтому весят больше старых, а старые подстройки постепенно вытесняются.
+   */
+  addTuning(points: PointRecording[], weight = 2): void {
+    for (const p of points) {
+      for (const f of trimPoint(p)) if (f.length === FEATURE_DIM) this.tune.push({ f, x: p.x, y: p.y, w: weight });
+    }
+    while (this.tune.length > MAX_TUNE) this.tune.shift();
+    // подтверждённые ходы до подстройки описывают прежнюю посадку — их влияние уменьшаем
+    this.adapt = this.adapt.slice(-Math.floor(MAX_ADAPT / 2));
+    if (this.base.length) this.refit();
+  }
+
+  /** Всё, что нужно, чтобы восстановить карту в следующий раз (без повторной калибровки). */
+  serialize(): SavedCalibration {
+    const pack = (ss: Sample[]) => ss.map((x) => [Math.round(x.x), Math.round(x.y), x.w ?? 1, ...x.f.map((v) => Number(v.toPrecision(5)))]);
+    return {
+      v: 1,
+      mode: this.mode,
+      choice: this.choice,
+      selection: this.selection,
+      errors: this.errors,
+      base: pack(this.base),
+      tune: pack(this.tune),
+      adapt: pack(this.adapt),
+    };
+  }
+
+  /** Восстановить сохранённую карту. sx, sy — во сколько раз изменился размер окна с прошлого раза. */
+  restore(d: SavedCalibration, sx = 1, sy = 1): boolean {
+    if (!d || d.v !== 1 || !Array.isArray(d.base)) return false;
+    const unpack = (rows: number[][]): Sample[] =>
+      rows.filter((r) => r.length === 3 + FEATURE_DIM).map((r) => ({ x: r[0] * sx, y: r[1] * sy, w: r[2], f: r.slice(3) }));
+    this.base = unpack(d.base);
+    if (this.base.length < 15) return false;
+    this.tune = unpack(d.tune ?? []);
+    this.adapt = unpack(d.adapt ?? []);
+    this.mode = d.mode;
+    this.choice = d.choice;
+    this.selection = d.selection;
+    this.errors = (d.errors ?? []).map((e) => e * Math.max(sx, sy));
+    this.refit();
+    return true;
   }
 
   predict(f: number[]): { x: number; y: number } | null {

@@ -65,7 +65,7 @@ describe('плитки: размер страницы, пауза, отмена 
     const { ctl, flow } = make();
     flow.openBreak({ reason: 'tired', slower: true, bigger: true });
     expect(ctl.phase).toBe('paused');
-    expect(ids(flow)).toEqual(['resume', 'slower', 'bigger', 'recal']);
+    expect(ids(flow)).toEqual(['resume', 'slower', 'bigger', 'tune']);
     flow.activate('resume');
     expect(ctl.phase).toBe('piece');
   });

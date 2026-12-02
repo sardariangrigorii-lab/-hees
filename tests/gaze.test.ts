@@ -191,3 +191,36 @@ describe('калибровка по одной точке не принимае�
     expect(c.ready).toBe(false);
   });
 });
+
+describe('сохранённая калибровка', () => {
+  it('сохраняется и восстанавливается, подстройка по точкам исправляет сдвиг', async () => {
+    const { Calibrator } = await import('../src/gaze/calibrator');
+    const { FEATURE_DIM } = await import('../src/gaze/features');
+    // признаки линейно зависят от точки экрана; «сдвиг головы» — смещение признаков
+    const feat = (x: number, y: number, shift = 0) => {
+      const f = new Array(FEATURE_DIM).fill(0).map((_, i) => (i * 0.001));
+      const ix = x / 1000 + shift, iy = y / 1000;
+      f[0] = f[2] = ix; f[1] = f[3] = iy; f[6] = ix * ix; f[7] = iy * iy; f[8] = ix * iy;
+      f[4] = f[5] = 0.3; f[13] = 0.12;
+      return f.map((v) => v + (Math.random() - 0.5) * 1e-4);
+    };
+    const grid: [number, number][] = [[700, 400], [80, 60], [700, 60], [1300, 60], [1300, 400], [1300, 740], [700, 740], [80, 740], [80, 400]];
+    const rec = (x: number, y: number, shift = 0) => ({ x, y, features: Array.from({ length: 20 }, () => feat(x, y, shift)) });
+    const c = new Calibrator();
+    c.setCalibration(grid.map(([x, y]) => rec(x, y)));
+    const saved = JSON.parse(JSON.stringify(c.serialize()));
+    const r = new Calibrator();
+    expect(r.restore(saved)).toBe(true);
+    const p = r.predict(feat(400, 300))!;
+    expect(Math.hypot(p.x - 400, p.y - 300)).toBeLessThan(20);
+    // игрок сел иначе: признаки сдвинулись — ошибка большая
+    const err = () => {
+      const q = r.predict(feat(1000, 500, 0.05))!;
+      return Math.hypot(q.x - 1000, q.y - 500);
+    };
+    const before = err();
+    expect(before).toBeGreaterThan(30);
+    r.addTuning([[700, 400], [80, 60], [1300, 60], [1300, 740], [80, 740]].map(([x, y]) => rec(x, y, 0.05)), 2);
+    expect(err()).toBeLessThan(before / 2);
+  });
+});

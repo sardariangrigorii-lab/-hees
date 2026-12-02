@@ -307,7 +307,7 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   const page = await browser.newPage({ viewport: { width: 1440, height: 820 } });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  await page.addInitScript(() => localStorage.clear());
+  await page.addInitScript(() => { if (!location.search.includes('keep')) localStorage.clear(); });
   await page.goto(base + '?synthetic=1&dwell=700');
   await page.mouse.move(700, 400);
   const until = Date.now() + 90000;
@@ -326,6 +326,23 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   await page.screenshot({ path: out + 'results.png' });
   await lookAt(page, '.half.primary', 2500);
   check((await page.evaluate(() => window.__game?.phase)) === 'piece', 'взгляд на «Играть» открывает партию');
+  // следующий запуск: калибровка сохранена — только 2 точки проверки и сразу игра
+  await page.evaluate(() => sessionStorage.setItem('keep', '1'));
+  await page.goto(base + '?synthetic=1&dwell=700&keep=1');
+  const t0 = Date.now();
+  let sawFull = false;
+  while (Date.now() - t0 < 60000) {
+    const d = page.locator('.calib-dot');
+    if (await d.count()) {
+      const b = await d.boundingBox();
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    } else if (await page.locator('.halves').count()) { sawFull = true; break; }
+    else await page.mouse.move(700, 400 + Math.random());
+    if (await page.evaluate(() => !!window.__game)) break;
+    await page.waitForTimeout(100);
+  }
+  const quick = await page.evaluate(() => window.__session.quickCheck);
+  check(!sawFull && !!quick && (await page.evaluate(() => window.__game?.phase)) === 'piece', `повторный запуск: короткая проверка (${quick?.errs?.map(Math.round)} px) и сразу игра, за ${Math.round((Date.now() - t0) / 1000)} с`);
   check(errors.length === 0, `нет ошибок на странице ${errors.join('; ')}`);
   await page.close();
 }

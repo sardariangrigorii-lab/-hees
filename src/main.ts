@@ -285,16 +285,31 @@ async function showSetup() {
     started = true;
     handler = null;
     hideCamera();
-    runCalibration();
+    // калибровка с прошлого раза подходит — только короткая проверка, без полного круга
+    if (!settings.test && loadCalibration()) runQuickCheck();
+    else runCalibration();
   };
   go.onclick = start;
+  if (storage.get(CALIB_KEY)) {
+    // калибровка с прошлого раза есть: по умолчанию короткая проверка, полная — по желанию помощника
+    go.textContent = 'Начать (короткая проверка)';
+    const full = el('button', 'help', 'Полная калибровка');
+    full.onclick = () => {
+      if (started) return;
+      started = true;
+      handler = null;
+      hideCamera();
+      runCalibration();
+    };
+    row.append(' ', full);
+  }
   handler = (f) => {
     diag.textContent = `Кадров в секунду: ${fps().toFixed(0)} · камера ${tracker.video.videoWidth}×${tracker.video.videoHeight}`;
     if (f.status === 'ok') {
       okSince ??= f.t;
       const left = Math.ceil((3000 - (f.t - okSince)) / 1000);
       prev.classList.add('ok');
-      p.textContent = left > 0 ? `Глаза видно. Калибровка начнётся через ${left}…` : 'Начинаем.';
+      p.textContent = left > 0 ? `Глаза видно. ${storage.get(CALIB_KEY) ? 'Короткая проверка' : 'Калибровка'} начнётся через ${left}…` : 'Начинаем.';
       if (f.t - okSince >= 3000) start();
     } else {
       okSince = null;
@@ -420,6 +435,122 @@ function missedPoints(points: [number, number][], recs: PointRecording[]): strin
     .map(name);
 }
 
+// ---------- сохранённая калибровка и быстрая подстройка ----------
+const CALIB_KEY = 'chess-gaze-calibration';
+
+function saveCalibration() {
+  if (!calibrator.ready || settings.mouse) return;
+  storage.set(CALIB_KEY, JSON.stringify({ screen: { w: innerWidth, h: innerHeight }, savedAt: new Date().toISOString(), data: calibrator.serialize() }));
+}
+
+/** Загрузить прошлую калибровку, если она для того же способа управления и похожего окна. */
+function loadCalibration(): boolean {
+  try {
+    const raw = storage.get(CALIB_KEY);
+    if (!raw) return false;
+    const d = JSON.parse(raw);
+    if (d.data?.mode !== inputMode()) return false;
+    const sx = innerWidth / d.screen.w, sy = innerHeight / d.screen.h;
+    // окно сильно изменилось (другой экран) — старые точки не годятся
+    if (Math.abs(sx - 1) > 0.25 || Math.abs(sy - 1) > 0.25) return false;
+    return calibrator.restore(d.data, sx, sy);
+  } catch {
+    return false;
+  }
+}
+
+const QUICK_POINTS: [number, number][] = [[0.3, 0.35], [0.7, 0.65]];
+const TUNE_POINTS: [number, number][] = [[0.5, 0.5], [0.1, 0.12], [0.9, 0.12], [0.9, 0.88], [0.1, 0.88]];
+
+/** Насколько можно ошибаться, чтобы текущие плитки всё ещё уверенно выбирались. */
+function tolerablePx() {
+  const b = tileBox(tilesGeometry(innerWidth, innerHeight, profile.side), profile.size);
+  return Math.max(0.45 * Math.min(b.w, b.h), calibrator.errorP80() * 1.3);
+}
+
+function calibScreen() {
+  cursorVisible = false;
+  app.replaceChildren();
+  const c = el('div', 'calib');
+  const dot = el('div', 'calib-dot');
+  const note = el('div', 'calib-note', '');
+  c.append(dot, note);
+  app.append(c);
+  dot.style.left = `${innerWidth / 2}px`;
+  dot.style.top = `${innerHeight / 2}px`;
+  return { dot, note };
+}
+
+function pointErrors(recs: PointRecording[]) {
+  return recs.map((r) => percentile(calibrator.measureError(r), 0.5)).filter((v) => Number.isFinite(v));
+}
+
+/**
+ * Запуск с сохранённой калибровкой: 2 точки проверки (около 6 секунд).
+ * Подходит — сразу в игру. Игрок сел иначе — подстройка по 5 точкам. Полная калибровка — только если и это не помогло.
+ */
+async function runQuickCheck() {
+  const { dot, note } = calibScreen();
+  smoother.reset();
+  await sleep(500);
+  note.textContent = 'Калибровка с прошлого раза. Короткая проверка — посмотрите на 2 точки.';
+  await sleep(1500);
+  const recs = await recordPoints(QUICK_POINTS, dot, note);
+  const errs = pointErrors(recs);
+  if (errs.length < 2) return runCalibration(); // глаз почти не было видно — без полной настройки не обойтись
+  const med = percentile(errs, 0.5);
+  sessionData.quickCheck = { errs };
+  if (med <= tolerablePx()) {
+    calibrator.addTuning(recs, 1.5);
+    calibrator.setValidationErrors([...errs, ...pointErrors(recs)]);
+    saveCalibration();
+    note.textContent = 'Всё в порядке — продолжаем.';
+    await sleep(1200);
+    return showGame();
+  }
+  await runTune(dot, note, recs);
+}
+
+/**
+ * Подстройка по 5 точкам: после сдвига головы, при новом запуске или когда во время игры выросла ошибка.
+ * Партия при этом сохраняется. extra — уже записанные точки проверки, они тоже идут в подстройку.
+ */
+async function runTune(dot?: HTMLElement, note?: HTMLElement, extra: PointRecording[] = []) {
+  if (!dot || !note) ({ dot, note } = calibScreen());
+  note.textContent = 'Вы сидите немного иначе, чем в прошлый раз. Подстроим по 5 точкам — это меньше минуты.';
+  await sleep(2200);
+  const recs = await recordPoints(TUNE_POINTS, dot, note);
+  if (recs.length < 3) return runCalibration();
+  calibrator.addTuning([...recs, ...extra], 2);
+  smoother.reset();
+  note.textContent = 'Проверка: ещё 2 точки.';
+  await sleep(1000);
+  const check = await recordPoints(QUICK_POINTS, dot, note);
+  const errs = pointErrors(check);
+  if (errs.length) calibrator.setValidationErrors(errs);
+  calibrator.addTuning(check, 2);
+  saveCalibration();
+  const p80 = calibrator.errorP80();
+  if (!profile.sizeManual) {
+    profile.size = chooseTileSize(p80, tilesGeometry(innerWidth, innerHeight, profile.side));
+    saveProf();
+  }
+  sessionData.tune = { errs };
+  // если подстройка не помогла даже для самых крупных плиток — предложить полную калибровку, но не заставлять
+  const box = tileBox(tilesGeometry(innerWidth, innerHeight, profile.side), 1);
+  if (!errs.length || percentile(errs, 0.5) > 0.45 * Math.min(box.w, box.h)) {
+    return halvesScreen(
+      '<b>Подстройка не помогла.</b><br>Можно играть так или пройти полную калибровку (около минуты).',
+      ['Играть', 'Посмотрите сюда'],
+      ['Полная калибровка', 'Посмотрите сюда'],
+      (side) => (side === 'left' ? showGame() : runCalibration()),
+    );
+  }
+  note.textContent = `Готово. Плитки: ${SIZE_LABEL[profile.size]}.`;
+  await sleep(1200);
+  showGame();
+}
+
 async function runCalibration() {
   cursorVisible = false;
   app.replaceChildren();
@@ -495,6 +626,7 @@ async function runCalibration() {
   calibrator.setValidationErrors(medians);
   // ошибка уже измерена на независимых точках — теперь и они идут в карту
   calibrator.addPoints(valid);
+  saveCalibration();
   sessionData.calibration = calib;
   sessionData.validation = valid;
   sessionData.validationMedians = medians;
@@ -975,7 +1107,7 @@ function showTilesGame() {
               : `Вы играете ${profile.breakMin} минут. Время отдохнуть.`;
         help =
           r === 'errors'
-            ? 'Можно сделать плитки крупнее или настроить заново. Это не ваша ошибка: так бывает, если сменился свет или посадка.'
+            ? 'Можно сделать плитки крупнее или подстроить взгляд по 5 точкам. Это не ваша ошибка: так бывает, если сменился свет или посадка.'
             : 'Закройте глаза на 20 секунд или посмотрите вдаль. Партия подождёт.';
       } else if (flow.menu === 'confirm-new') {
         step = 'Начать новую партию?';
@@ -1086,6 +1218,7 @@ function showTilesGame() {
     const { action } = flow.activate(id);
     if (id === 'confirm' && before) {
       for (const p of pending) calibrator.addConfirmed(p.x, p.y, p.features);
+      saveCalibration(); // тихая подстройка по ходам сохраняется до следующего раза
       pending = [];
       T.botLine = '';
       T.botArrow = null;
@@ -1149,6 +1282,9 @@ function showTilesGame() {
       case 'recal':
         handler = null;
         return runCalibration();
+      case 'tune':
+        handler = null;
+        return runTune();
       case 'retry-bot':
         T.botFailed = flow.botFailed = false;
         break;

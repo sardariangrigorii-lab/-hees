@@ -3,7 +3,7 @@
 // и 3 плитки управления, каждая во много раз больше ошибки веб-камеры.
 
 import type { Square } from 'chess.js';
-import { FILES, type GameController } from './controller';
+import { FILES, quadrantOf, type GameController } from './controller';
 
 export const NAME: Record<string, string> = { k: 'Король', q: 'Ферзь', r: 'Ладья', b: 'Слон', n: 'Конь', p: 'Пешка' };
 export const PLURAL: Record<string, string> = { k: 'Король', q: 'Ферзь', r: 'Ладьи', b: 'Слоны', n: 'Кони', p: 'Пешки' };
@@ -51,6 +51,8 @@ export interface Tile {
   /** стрелка на доске для плитки хода */
   arrow?: { from: string; to: string };
   primary?: boolean;
+  /** плитка на две клетки сетки (крупная «Подтвердить») */
+  wide?: boolean;
   /** совет: этот вариант ведёт к рекомендуемому ходу */
   star?: boolean;
 }
@@ -84,6 +86,15 @@ export class TileFlow {
   /** фигура выбрана из ближайших — «Назад» ведёт обратно к ним */
   private fromNear = false;
   private prevLook: { x: number; y: number } | null = null;
+  /**
+   * Крупный режим (для неточного взгляда): шаг 1 — четверть доски, дальше не больше 4 одинаковых
+   * крупных плиток на экране, включая «Назад», «Пауза» и «Ещё».
+   */
+  big = false;
+  /** выбранная четверть доски: 0 — верх-лево, 1 — верх-право, 2 — низ-лево, 3 — низ-право */
+  sector: number | null = null;
+  /** четверть доски, куда пойдёт фигура (когда ходов много) */
+  destSector: number | null = null;
   /** бот не ответил — показать «Повторить» */
   botFailed = false;
   /** какие шаги были пропущены, потому что вариант был один — чтобы «Назад» вёл куда надо */
@@ -104,6 +115,8 @@ export class TileFlow {
   /** Начать выбор заново (после хода, новой партии и т. п.). */
   restart() {
     this.lookAt = null;
+    this.sector = null;
+    this.destSector = null;
     this.fromNear = false;
     this.type = this.from = null;
     this.page = 0;
@@ -128,6 +141,26 @@ export class TileFlow {
 
   /** Если на шаге единственный вариант — сразу переходим дальше. */
   private autoAdvance() {
+    if (this.big) {
+      if (this.step === 'type') {
+        const qs = this.sectors();
+        if (qs.length === 1) {
+          this.sector = qs[0].q;
+          this.step = 'piece';
+          this.skipped.type = true;
+        }
+      }
+      if (this.step === 'piece' && this.sector !== null) {
+        const ps = this.sectorPieces(this.sector);
+        if (ps.length === 1) {
+          this.from = ps[0];
+          this.type = this.ctl.game.get(ps[0] as Square)!.type;
+          this.step = 'move';
+          this.skipped.piece = true;
+        }
+      }
+      return;
+    }
     if (this.step === 'type') {
       const ts = this.types();
       if (ts.length === 1) {
@@ -144,6 +177,52 @@ export class TileFlow {
         this.skipped.piece = true;
       }
     }
+  }
+
+  /**
+   * Четверти доски, которые сейчас можно выбрать взглядом (крупный режим):
+   * на шаге 1 — где есть свои фигуры с ходами, на шаге хода — куда можно пойти, если ходов больше трёх.
+   */
+  sectors(): { q: number; squares: string[] }[] {
+    const out: { q: number; squares: string[] }[] = [];
+    if (this.ctl.phase !== 'piece') return out;
+    let list: string[] = [];
+    if (this.step === 'type') list = this.ctl.movablePieces();
+    else if (this.step === 'move' && this.from && this.destSector === null && this.needDestSector(this.ctl.legalDests(this.from))) list = this.ctl.legalDests(this.from);
+    for (let q = 0; q < 4; q++) {
+      const squares = list.filter((x) => quadrantOf(x) === q).sort(bySquare);
+      if (squares.length) out.push({ q, squares });
+    }
+    return out;
+  }
+
+  /** Ходов много и они в разных четвертях — сначала выбрать четверть, куда идти. */
+  private needDestSector(dests: string[]): boolean {
+    return dests.length > 3 && new Set(dests.map(quadrantOf)).size > 1;
+  }
+
+  /** Ждём выбора четверти доски взглядом. */
+  get pickingSector(): boolean {
+    return this.big && this.sectors().length > 0;
+  }
+
+  private sectorPieces(q: number): string[] {
+    // фигуры перед пешками: ими ходят чаще, и их меньше листать
+    const g = this.ctl.game;
+    const rank = (sq: string) => (g.get(sq as Square)!.type === 'p' ? 1 : 0);
+    return this.ctl.movablePieces().filter((s) => quadrantOf(s) === q).sort((a, b) => rank(a) - rank(b) || bySquare(a, b));
+  }
+
+  private pieceTile(sq: string): Tile {
+    const t = this.ctl.game.get(sq as Square)!.type;
+    return {
+      id: `piece:${sq}`,
+      label: `${NAME[t]} ${sq}`,
+      sub: `${this.ctl.legalDests(sq).length} ход.`,
+      glyph: t,
+      squares: [sq, ...this.ctl.legalDests(sq)],
+      star: this.showStar && this.suggest?.from === sq,
+    };
   }
 
   private moveTile(from: string, to: string): Tile {
@@ -185,6 +264,8 @@ export class TileFlow {
     }
     if (ph !== 'piece') return [];
     const g = this.ctl.game;
+    if (this.big && this.step === 'type') return []; // выбор — четвертью доски
+    if (this.big && this.step === 'piece' && this.sector !== null) return this.sectorPieces(this.sector).map((sq) => this.pieceTile(sq));
     if (this.step === 'type' && this.lookAt) {
       // фигуры рядом с местом, куда смотрит игрок
       return this.nearest(this.ctl.movablePieces(), NEAR).map((sq) => {
@@ -218,7 +299,9 @@ export class TileFlow {
     }
     if (this.step === 'move' && this.from) {
       void g;
-      const dests = this.ctl.legalDests(this.from);
+      let dests = this.ctl.legalDests(this.from);
+      if (this.big && this.destSector !== null) dests = dests.filter((x) => quadrantOf(x) === this.destSector);
+      else if (this.big && this.needDestSector(dests)) return []; // сначала четверть доски
       const list = this.lookAt && dests.length > NEAR ? this.nearest(dests, NEAR) : dests.sort(bySquare);
       return list
         .map((to) => ({ ...this.moveTile(this.from!, to), star: this.showStar && this.suggest?.from === this.from && this.suggest?.to === to }));
@@ -266,12 +349,58 @@ export class TileFlow {
     return [...squares].sort((a, b) => d(a) - d(b)).slice(0, n).sort(bySquare);
   }
 
+  /** Сколько вариантов на одной странице крупного режима и нужна ли кнопка «Ещё». */
+  private bigPaging(n: number, reserved: number): { per: number; paged: boolean } {
+    if (this.ctl.phase === 'confirm') return { per: Math.max(1, n), paged: false }; // широкая «Подтвердить» и две кнопки под ней
+    const cap = (this.perPage === 1 ? 2 : 4) - reserved; // мест под варианты при одной странице
+    if (n <= cap) return { per: Math.max(1, cap), paged: false };
+    return { per: Math.max(1, cap - 1), paged: true }; // одно место занимает «Ещё»
+  }
+
   pages(): number {
+    if (this.big) {
+      const { items, reserved } = this.bigItems();
+      const { per } = this.bigPaging(items.length, reserved.length);
+      return Math.max(1, Math.ceil(items.length / per));
+    }
     return Math.max(1, Math.ceil(this.options().length / this.perPage));
+  }
+
+  /** Варианты и постоянные кнопки текущего экрана крупного режима. */
+  private bigItems(): { items: Tile[]; reserved: Tile[] } {
+    const ph = this.ctl.phase;
+    const back: Tile = { id: 'back', label: 'Назад', squares: [] };
+    const pause: Tile = { id: 'pause', label: 'Пауза', sub: 'настройки', squares: [] };
+    if (ph === 'confirm') {
+      const { selected, dest } = this.ctl;
+      return {
+        items: [{ id: 'confirm', label: 'Подтвердить', sub: `${selected}–${dest}`, squares: [selected!, dest!], arrow: { from: selected!, to: dest! }, primary: true, wide: true }],
+        reserved: [{ ...back, sub: 'другой ход' }, pause],
+      };
+    }
+    if (ph === 'bot') return { items: this.botFailed ? [{ id: 'retry-bot', label: 'Повторить', sub: 'ответ чёрных', squares: [], primary: true }] : [], reserved: this.botFailed ? [pause] : [] };
+    if (ph === 'paused' && this.menu === 'main') return { items: this.menuOptions(), reserved: [{ id: 'resume', label: 'Продолжить', squares: [], primary: true }] };
+    if (ph === 'paused' || ph === 'over' || ph === 'promo') return { items: this.options(), reserved: [] };
+    if (ph !== 'piece') return { items: [], reserved: [] };
+    if (this.step === 'type') return { items: [], reserved: [pause] };
+    const canBack = !(this.skipped.type && (this.step === 'piece' || this.skipped.piece));
+    return { items: this.options(), reserved: canBack ? [back] : [pause] };
+  }
+
+  /** Плитки крупного режима: всего не больше 4 (2 × 2), все одного размера. */
+  private bigTiles(): { options: Tile[]; nav: Tile[] } {
+    const { items, reserved } = this.bigItems();
+    const { per, paged } = this.bigPaging(items.length, reserved.length);
+    const pages = Math.max(1, Math.ceil(items.length / per));
+    if (this.page >= pages) this.page = 0;
+    const out = items.slice(this.page * per, this.page * per + per);
+    if (paged) out.push({ id: 'more', label: 'Ещё ▶', sub: `${this.page + 1} из ${pages}`, squares: [] });
+    return { options: [...out, ...reserved], nav: [] };
   }
 
   /** Все плитки на экране: до 6 вариантов и ряд управления. */
   tiles(): { options: Tile[]; nav: Tile[] } {
+    if (this.big) return this.bigTiles();
     const ph = this.ctl.phase;
     const nav: Tile[] = [];
     if (ph === 'confirm') {
@@ -357,8 +486,22 @@ export class TileFlow {
         this.step = 'move';
         this.page = 0;
         this.skipped.piece = false;
+        this.destSector = null;
         this.prevLook = this.lookAt;
         this.lookAt = null; // ходы — уже по новому взгляду на доску
+        return { moved: false };
+      case 'sector':
+        if (this.step === 'move') {
+          this.destSector = Number(val);
+          this.page = 0;
+          return { moved: false };
+        }
+        this.sector = Number(val);
+        this.step = 'piece';
+        this.page = 0;
+        this.skipped.type = false;
+        this.skipped.piece = false;
+        this.autoAdvance();
         return { moved: false };
       case 'all':
         this.lookAt = null;
@@ -416,6 +559,10 @@ export class TileFlow {
       this.step = 'move';
       return { moved: false };
     }
+    if (this.step === 'move' && this.destSector !== null) {
+      this.destSector = null;
+      return { moved: false };
+    }
     if (this.step === 'move' && this.fromNear) {
       // обратно к фигурам рядом с тем же местом доски
       this.step = 'type';
@@ -429,6 +576,7 @@ export class TileFlow {
       else {
         this.step = 'type';
         this.type = null;
+        this.sector = null;
       }
       this.from = null;
       this.skipped.piece = false;
@@ -437,6 +585,7 @@ export class TileFlow {
     if (this.step === 'piece') {
       this.step = 'type';
       this.type = null;
+      this.sector = null;
     }
     return { moved: false };
   }

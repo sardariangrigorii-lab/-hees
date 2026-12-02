@@ -254,3 +254,73 @@ describe('идея Олены: варианты рядом с местом вз�
     expect(t).toBeGreaterThan(1450);
   });
 });
+
+describe('крупный режим: доска по четвертям, плитки не мельче «Подтвердить»', () => {
+  const big = (size: 4 | 1 = 4) => {
+    const m = make();
+    m.flow.big = true;
+    m.flow.perPage = size;
+    m.flow.restart();
+    return m;
+  };
+  it('сначала четверть доски, потом её фигуры, ход, подтверждение', () => {
+    const { ctl, flow } = big();
+    expect(flow.pickingSector).toBe(true);
+    // в начале ходят пешки и кони: обе нижние четверти
+    expect(flow.sectors().map((s) => s.q)).toEqual([2, 3]);
+    expect(ids(flow)).toEqual(['pause']);
+    flow.activate('sector:3'); // королевский фланг
+    expect(flow.pickingSector).toBe(false);
+    const t = ids(flow);
+    expect(t.length).toBeLessThanOrEqual(4);
+    expect(t).toContain('back');
+    // Кg1 и пешки e2..h2: 5 фигур — листание, конь первым
+    expect(t).toContain('more');
+    expect(t[0]).toBe('piece:g1');
+    flow.activate('piece:g1');
+    expect(ids(flow).sort()).toEqual(['back', 'move:f3', 'move:h3']);
+    flow.activate('move:f3');
+    expect(ctl.phase).toBe('confirm');
+    expect(flow.tiles().options.map((x) => [x.id, !!x.wide])).toEqual([['confirm', true], ['back', false], ['pause', false]]);
+    flow.activate('back');
+    expect(ids(flow)).toContain('move:f3');
+  });
+  it('у ферзя много ходов в разные стороны — сначала четверть, куда идти', () => {
+    const { flow } = big();
+    const c = new Chess('4k3/8/8/8/3Q4/8/8/4K3 w - - 0 1');
+    const m = make(c.pgn());
+    m.flow.big = true;
+    m.flow.perPage = 4;
+    m.flow.restart();
+    void flow;
+    m.flow.activate('sector:2'); // ферзь d4 и король e1 — в разных четвертях
+    if (m.flow.step === 'piece') m.flow.activate('piece:d4');
+    expect(m.flow.from).toBe('d4');
+    expect(m.flow.pickingSector).toBe(true);
+    const qs = m.flow.sectors();
+    expect(qs.length).toBe(4);
+    m.flow.activate('sector:1');
+    expect(m.flow.pickingSector).toBe(false);
+    const t = ids(m.flow);
+    expect(t.length).toBeLessThanOrEqual(4);
+    expect(t.filter((x) => x.startsWith('move:')).every((x) => ['e', 'f', 'g', 'h'].includes(x[5]) && Number(x[6]) >= 5)).toBe(true);
+    m.flow.activate('back');
+    expect(m.flow.pickingSector).toBe(true);
+  });
+  it('при любом шаге и размере — не больше 4 плиток (по одной — не больше 3)', () => {
+    for (const size of [4, 1] as const) {
+      const { flow } = big(size);
+      const cap = size === 4 ? 4 : 3;
+      const check = () => expect(flow.tiles().options.length + flow.tiles().nav.length).toBeLessThanOrEqual(cap);
+      check();
+      flow.activate('sector:2');
+      check();
+      flow.activate('pause');
+      check();
+      for (let i = 0; i < 6; i++) {
+        flow.activate('more');
+        check();
+      }
+    }
+  });
+});

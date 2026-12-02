@@ -173,9 +173,11 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   check(await page.evaluate(() => JSON.parse(localStorage.getItem('chess-gaze-profile')).size) === 4, 'плитка «Плитки» делает их крупнее (4 на экране)');
   await page.mouse.move(300, 400, { steps: 3 });
   await page.waitForTimeout(450);
+  // крупные плитки: настройки паузы листаются по две
+  for (let i = 0; i < 8 && !(await page.isVisible('#tile-undo')); i++) await lookAt(page, '#tile-more', 2900);
   await lookAt(page, '#tile-undo', 2900);
   check(await page.evaluate(() => window.__game.game.history().length) === 0 && (await phase(page)) === 'piece', '«Вернуть ход» снимает свой ход и ответ');
-  check(await page.locator('.tiles-grid[data-size="4"]').count() === 1, 'сетка на 4 плитки');
+  check(await page.locator('.tiles-grid[data-size="4"]').count() === 1 && (await page.locator('.tile').count()) <= 4, 'крупные плитки: не больше 4 на экране');
   await page.screenshot({ path: out + 'tiles-4.png' });
   check(errors.length === 0, `нет ошибок на странице ${errors.join('; ')}`);
   await page.close();
@@ -303,6 +305,47 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   await lookAt(page, '#tile-move-f3', 2900);
   await lookAt(page, '#tile-confirm', 2900);
   check(await page.evaluate(() => window.__game.game.get('f3')?.type === 'n'), 'ход Кf3 подтверждён');
+  check(errors.length === 0, `нет ошибок на странице ${errors.join('; ')}`);
+  await page.close();
+}
+
+// 2к. Крупный режим: четверть доски взглядом, потом её фигуры крупными плитками
+{
+  const page = await browser.newPage({ viewport: { width: 1440, height: 820 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.addInitScript(() => {
+    localStorage.clear();
+    localStorage.setItem('chess-gaze-profile', JSON.stringify({ size: 4, sizeManual: true }));
+  });
+  await page.goto(base + '?mouse=1&dwell=600');
+  await page.waitForSelector('#sector-3');
+  const bigBoard = (await page.locator('.viewport').boundingBox()).width;
+  check((await page.locator('.sector').count()) === 2 && (await page.locator('.tile').count()) === 1, 'шаг 1: две нижние четверти доски и одна кнопка «Пауза»');
+  await page.screenshot({ path: out + 'big-sectors.png' });
+  await lookAt(page, '#sector-3', 2900);
+  await page.waitForSelector('#tile-piece-g1');
+  const smallBoard = (await page.locator('.viewport').boundingBox()).width;
+  check(smallBoard < bigBoard * 0.75, `доска уменьшилась (${Math.round(bigBoard)} → ${Math.round(smallBoard)} px), плитки крупнее`);
+  const tb = await page.locator('#tile-piece-g1').boundingBox();
+  check((await page.locator('.tile').count()) <= 4 && tb.width > 300 && tb.height > 200, `фигуры четверти — крупные плитки ${Math.round(tb.width)}×${Math.round(tb.height)}`);
+  await page.screenshot({ path: out + 'big-pieces.png' });
+  await lookAt(page, '#tile-piece-g1', 2900);
+  await page.waitForSelector('#tile-move-f3');
+  // следующий выбор — после перевода взгляда (на доску)
+  await lookAt(page, '.viewport', 600);
+  await lookAt(page, '#tile-move-f3', 2900);
+  await page.waitForSelector('#tile-confirm');
+  await lookAt(page, '.viewport', 600);
+  const cb = await page.locator('#tile-confirm').boundingBox();
+  const bb = await page.locator('#tile-back').boundingBox();
+  check(bb.height >= cb.height * 0.95, '«Назад» такой же высоты, как «Подтвердить»');
+  await page.screenshot({ path: out + 'big-confirm.png' });
+  await lookAt(page, '#tile-confirm', 3800);
+  check(await page.evaluate(() => window.__game.game.get('f3')?.type === 'n'), 'ход Кf3 подтверждён');
+  await page.waitForFunction(() => window.__game.phase === 'piece', null, { timeout: 15000 });
+  await page.waitForSelector('.sector');
+  check((await page.locator('.viewport').boundingBox()).width > smallBoard * 1.3, 'после ответа чёрных доска снова большая');
   check(errors.length === 0, `нет ошибок на странице ${errors.join('; ')}`);
   await page.close();
 }

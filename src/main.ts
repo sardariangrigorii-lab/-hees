@@ -939,10 +939,44 @@ const play = {
 };
 const countGrades = (k: Grade) => play.grades.filter((x) => x.g === k).length;
 
+/** Размер плиток → крупный режим (доска по четвертям). При смене режима выбор хода начинается заново. */
+function syncBig(flow: TileFlow, ctl: GameController) {
+  flow.perPage = profile.size;
+  const big = profile.size !== 6;
+  if (flow.big === big) return;
+  flow.big = big;
+  if (ctl.phase === 'piece') flow.restart();
+}
+
 function showTilesGame() {
+  // партия и шаг выбора переживают перерисовку экрана (смена размера окна, перекалибровку):
+  // пауза не снимается сама, выбранная фигура не теряется
+  if (!tilesSession) {
+    const c = new GameController({ needsZoom: () => false, save: (pgn) => storage.set(SAVE_KEY, pgn) }, storage.get(SAVE_KEY) ?? undefined);
+    tilesSession = {
+      ctl: c,
+      flow: new TileFlow(c),
+      botLine: '',
+      botArrow: c.lastMove && c.game.turn() === 'w' ? c.lastMove : null,
+      coachLine: '',
+      wasOver: c.phase === 'over',
+      botBusy: false,
+      botFailed: false,
+      gen: 0,
+      render: () => {},
+    };
+  }
+  const T = tilesSession;
+  const gen = ++T.gen;
+  const { ctl, flow } = T;
+  syncBig(flow, ctl);
+  (window as any).__game = ctl;
+  (window as any).__flow = flow;
   cursorVisible = true;
   app.replaceChildren();
-  const G = tilesGeometry(innerWidth, innerHeight, profile.side);
+  // крупный режим: пока выбирают четверть, доска большая; когда выбирают плитками — доска меньше, плитки крупнее
+  const layoutKey = `${flow.big}|${flow.big && flow.pickingSector}`;
+  const G = tilesGeometry(innerWidth, innerHeight, profile.side, !flow.big ? 0.44 : flow.pickingSector ? 0.55 : 0.34);
   const S = G.S;
   const root = el('div', 'game');
   const viewport = el('div', 'viewport');
@@ -965,29 +999,6 @@ function showTilesGame() {
   root.append(viewport, side, banner);
   app.append(root);
 
-  // партия и шаг выбора переживают перерисовку экрана (смена размера окна, перекалибровку):
-  // пауза не снимается сама, выбранная фигура не теряется
-  if (!tilesSession) {
-    const c = new GameController({ needsZoom: () => false, save: (pgn) => storage.set(SAVE_KEY, pgn) }, storage.get(SAVE_KEY) ?? undefined);
-    tilesSession = {
-      ctl: c,
-      flow: new TileFlow(c),
-      botLine: '',
-      botArrow: c.lastMove && c.game.turn() === 'w' ? c.lastMove : null,
-      coachLine: '',
-      wasOver: c.phase === 'over',
-      botBusy: false,
-      botFailed: false,
-      gen: 0,
-      render: () => {},
-    };
-  }
-  const T = tilesSession;
-  const gen = ++T.gen;
-  const { ctl, flow } = T;
-  flow.perPage = profile.size;
-  (window as any).__game = ctl;
-  (window as any).__flow = flow;
   const gt = new GazeTargets();
   gt.sel.opts.snapPx = 40;
   gt.sel.opts.switchMs = 250;
@@ -1000,8 +1011,9 @@ function showTilesGame() {
   // «Подтвердить» — самое долгое удержание: ход делается только по твёрдому решению
   gt.scales.set('confirm', 1.5);
   // «думаю»: пока взгляд на доске, плитки ничего не выбирают
+  // (в крупном режиме при выборе четверти сама доска — цель, тогда «думать» на ней нельзя)
   const vr = viewport.getBoundingClientRect();
-  gt.sel.setIdle([{ x: vr.left + 20, y: vr.top + 20, w: vr.width - 40, h: vr.height - 40 }]);
+  gt.sel.setIdle(flow.big && flow.pickingSector ? [] : [{ x: vr.left + 20, y: vr.top + 20, w: vr.width - 40, h: vr.height - 40 }]);
   let tileById = new Map<string, Tile>();
   let pending: { id: string; x: number; y: number; features: number[][] }[] = [];
   let lastFocus: string | null = null;
@@ -1070,7 +1082,7 @@ function showTilesGame() {
   const GL: Record<string, string> = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
   function tileEl(t: Tile, cls: string) {
     // настоящая кнопка: помощник или игрок с переключателем выбирает её клавишами Tab и Enter/пробел
-    const e = el('button', `tile ${cls} ${t.primary ? 'primary' : ''}`);
+    const e = el('button', `tile ${cls} ${t.primary ? 'primary' : ''} ${t.wide ? 'wide' : ''}`);
     e.type = 'button';
     e.id = `tile-${t.id.replace(':', '-')}`;
     if (t.glyph) e.append(el('div', 'tile-glyph', GL[t.glyph] + '︎'));
@@ -1091,7 +1103,11 @@ function showTilesGame() {
     if (profile.blink) help += ' Или моргните медленно, на секунду, чтобы выбрать выделенную плитку.';
     let step = '';
     const ph = ctl.phase;
-    if (ph === 'piece') {
+    if (ph === 'piece' && flow.big && flow.pickingSector) {
+      step = flow.step === 'move' ? `Шаг 3. В какую часть доски пойдёт ${pieceName(flow.from)}?` : 'Шаг 1. Посмотрите на четверть доски, где фигура.';
+      help = `Держите взгляд на четверти ${sec} с, пока не заполнится кольцо. Потом покажутся крупные плитки${flow.step === 'move' ? ' с клетками' : ' с фигурами'}.`;
+      if (flow.step === 'move') help += ' «Назад» — выбрать другую фигуру.';
+    } else if (ph === 'piece') {
       if (flow.step === 'type' && flow.lookAt) {
         step = 'Шаг 1. Фигуры рядом с местом, куда вы смотрели. Выберите одну справа.';
         help = '«Все фигуры» — полный список. Посмотрите на другую часть доски — покажутся фигуры там. ' + help;
@@ -1146,7 +1162,12 @@ function showTilesGame() {
 
   function render(force = true) {
     labels();
-    flow.perPage = profile.size;
+    syncBig(flow, ctl);
+    // доска должна стать больше или меньше — перестраиваем экран (партия и шаг сохраняются)
+    if (`${flow.big}|${flow.big && flow.pickingSector}` !== layoutKey) {
+      handler = null;
+      return showTilesGame();
+    }
     // если игрок выбирает с клавиатуры, фокус после перерисовки остаётся на плитках
     const kbd = document.activeElement instanceof HTMLElement && document.activeElement.classList.contains('tile') ? document.activeElement.id : null;
     const { options, nav } = flow.tiles();
@@ -1165,6 +1186,25 @@ function showTilesGame() {
       navRow.append(e);
       map.set(t.id, e);
       tileById.set(t.id, t);
+    }
+    // крупный режим: четверти доски — большие цели прямо на доске
+    viewport.querySelectorAll('.sector').forEach((e) => e.remove());
+    if (flow.big) {
+      const moving = flow.step === 'move';
+      for (const { q, squares: sqs } of flow.sectors()) {
+        const n = sqs.length;
+        const word = moving ? (n === 1 ? 'ход' : n < 5 ? 'хода' : 'ходов') : n === 1 ? 'фигура' : n < 5 ? 'фигуры' : 'фигур';
+        const e = el('div', 'sector');
+        e.id = `sector-${q}`;
+        e.dataset.q = String(q);
+        Object.assign(e.style, { left: `${(q % 2) * 50}%`, top: `${q >= 2 ? 50 : 0}%` });
+        e.append(el('div', 'sector-label', `${n} ${word}`));
+        e.onclick = () => onActivate(`sector:${q}`, null);
+        viewport.append(e);
+        const id = `sector:${q}`;
+        map.set(id, e);
+        tileById.set(id, { id, label: '', squares: sqs });
+      }
     }
     thinkSince = null; // новый экран: взгляд на доску считается заново
     nearSquares = new Set(flow.lookAt ? options.map((t) => t.arrow?.to ?? t.squares[0]).filter(Boolean) : []);
@@ -1411,7 +1451,7 @@ function showTilesGame() {
   let blinkFocus: string | null = null;
   // ---------- взгляд на доску выбирает, какие варианты показать справа ----------
   function watchBoard(s: GazeSample, st: string) {
-    if (st !== 'thinking' || !s.point || ctl.phase !== 'piece' || (flow.step !== 'type' && flow.step !== 'move')) {
+    if (flow.big || st !== 'thinking' || !s.point || ctl.phase !== 'piece' || (flow.step !== 'type' && flow.step !== 'move')) {
       thinkSince = null;
       thinkPt = null;
       return;

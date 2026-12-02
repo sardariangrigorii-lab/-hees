@@ -81,7 +81,7 @@ export const SPEEDS = [
 
 export const LEVEL_LABEL: Record<number, string> = { 1: 'новичок', 2: 'любитель', 3: 'сильный' };
 export const HINTS_LABEL: Record<Hints, string> = { off: 'нет', star: '★ совет', coach: 'обучение' };
-export const SIZE_LABEL: Record<TileSize, string> = { 6: '6 на экране', 4: '4 крупные', 1: 'по одной' };
+export const SIZE_LABEL: Record<TileSize, string> = { 6: '6 на экране', 4: '4 крупные, доска по четвертям', 1: '2 самые крупные, доска по четвертям' };
 
 // ---------- история партий ----------
 export interface GameRecord {

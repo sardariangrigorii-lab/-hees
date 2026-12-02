@@ -89,6 +89,32 @@ export class Calibrator {
     this.refit();
   }
 
+  /**
+   * Карта по следованию за светом: у каждого кадра своя цель (где был свет чуть раньше —
+   * глаз отстаёт). Соседние кадры объединяются в «точки» для выбора признаков.
+   */
+  setFromTrace(frames: { f: number[]; x: number; y: number }[], bin = 8): void {
+    const ok = frames.filter((s) => s.f.length === FEATURE_DIM);
+    const per: { x: number; y: number; samples: Sample[] }[] = [];
+    for (let i = 0; i + bin <= ok.length; i += bin) {
+      const part = ok.slice(i, i + bin);
+      per.push({
+        x: part.reduce((a, s) => a + s.x, 0) / bin,
+        y: part.reduce((a, s) => a + s.y, 0) / bin,
+        samples: part.map((s) => ({ f: s.f, x: s.x, y: s.y, w: 1 })),
+      });
+    }
+    const span = (v: number[]) => (v.length ? Math.max(...v) - Math.min(...v) : 0);
+    if (per.length < 12 || span(per.map((p) => p.x)) < 200 || span(per.map((p) => p.y)) < 200) throw new CalibrationError(per.length);
+    this.base = per.flatMap((p) => p.samples);
+    this.adapt = [];
+    this.tune = [];
+    this.errors = [];
+    this.selection = selectMap(per, this.mode === 'head' ? HEAD_SETS : FEATURE_SETS);
+    this.choice = this.selection.choice;
+    this.refit();
+  }
+
   private refit() {
     this.model = fitMap([...this.base, ...this.tune, ...this.adapt], this.choice);
   }

@@ -3,7 +3,7 @@
 import { Chess } from 'chess.js';
 import { Calibrator, MIN_POINTS, type PointRecording } from './gaze/calibrator';
 import { DwellSelector, type DwellFire } from './gaze/dwell';
-import { phases, PursuitSelector } from './gaze/pursuit';
+import { onVerticalEdge, phases, PursuitSelector } from './gaze/pursuit';
 import { GazeSmoother, type Point } from './gaze/filter';
 import type { FrameStatus } from './gaze/features';
 import { percentile } from './gaze/regression';
@@ -232,7 +232,9 @@ async function showSetup() {
     const m = settings.input || profile.input;
     hint.textContent =
       'Свет спереди, экран на уровне глаз, 50–70 см. ' +
-      (m === 'auto'
+      (profile.select === 'pursuit'
+        ? 'Голову держите спокойно. Сначала глазами обведёте кнопки по свету, потом выберете цвет.'
+        : m === 'auto'
         ? 'Сначала игра проверит, удобно ли вам поворачивать голову, и подберёт управление.'
         : m === 'head'
           ? 'Наводите на цель кончик носа, как указкой, — небольшими поворотами головы.'
@@ -291,11 +293,17 @@ async function showSetup() {
     handler = null;
     hideCamera();
     // калибровка с прошлого раза подходит — только короткая проверка, без полного круга
-    if (!settings.test && loadCalibration()) runQuickCheck();
+    // выбор слежением: без точек — настройка прямо на кнопках, потом выбор цвета
+    if (profile.select === 'pursuit' && !settings.test) {
+      loadCalibration();
+      runFollowSetup();
+    } else if (!settings.test && loadCalibration()) runQuickCheck();
     else runCalibration();
   };
   go.onclick = start;
-  if (storage.get(CALIB_KEY)) {
+  const follow = profile.select === 'pursuit' && !settings.test;
+  if (follow) go.textContent = 'Начать';
+  else if (storage.get(CALIB_KEY)) {
     // калибровка с прошлого раза есть: по умолчанию короткая проверка, полная — по желанию помощника
     go.textContent = 'Начать (короткая проверка)';
     const full = el('button', 'help', 'Полная калибровка');
@@ -314,7 +322,7 @@ async function showSetup() {
       okSince ??= f.t;
       const left = Math.ceil((3000 - (f.t - okSince)) / 1000);
       prev.classList.add('ok');
-      p.textContent = left > 0 ? `Глаза видно. ${storage.get(CALIB_KEY) ? 'Короткая проверка' : 'Калибровка'} начнётся через ${left}…` : 'Начинаем.';
+      p.textContent = left > 0 ? `Глаза видно. ${follow ? 'Настройка' : storage.get(CALIB_KEY) ? 'Короткая проверка' : 'Калибровка'} начнётся через ${left}…` : 'Начинаем.';
       if (f.t - okSince >= 3000) start();
     } else {
       okSince = null;
@@ -386,17 +394,21 @@ function collect(minMs: number, maxMs: number, want: number): Promise<{ features
 }
 
 /**
- * Настройка слежения на настоящих местах кнопок: свет по очереди идёт вдоль верхнего края («Пауза»),
- * нижнего («Назад»), по рамкам четвертей доски и плиток справа — там же, где они будут в игре.
+ * Настройка слежения на настоящих местах кнопок: свет по очереди идёт вдоль всех 4 краёв экрана
+ * («Ещё», «Пауза», «Назад», «Подтвердить»), по рамкам четвертей доски и двух плиток справа — там же, где в игре.
  * Игрок просто следит глазами. По тому, насколько уверенно игра узнаёт слежение за каждой целью
- * среди всех остальных, подбираются пороги выбора под глаза игрока. Около 45 секунд.
+ * среди всех остальных, подбираются пороги выбора под глаза игрока. Около минуты: 4 края, 4 четверти, 2 плитки.
  */
-async function followTrial(dot: HTMLElement, note: HTMLElement) {
+const EDGE_IDS = ['more', 'pause', 'back', 'confirm'];
+
+async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false): Promise<boolean> {
   dot.style.display = 'none';
   const layer = el('div', 'follow-trial');
   app.append(layer);
   const EDGE = 48;
-  const G = tilesGeometry(innerWidth, innerHeight - 2 * EDGE, profile.side, 0.55);
+  const G = tilesGeometry(innerWidth - 2 * EDGE, innerHeight - 2 * EDGE, profile.side, 0.55);
+  G.boardX += EDGE;
+  G.sideX += EDGE;
   const box = (cls: string, x: number, y: number, w: number, h: number) => {
     const e = el('div', cls);
     Object.assign(e.style, { position: 'fixed', left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
@@ -405,49 +417,52 @@ async function followTrial(dot: HTMLElement, note: HTMLElement) {
   };
   const items: { id: string; e: HTMLElement; edge: boolean; label: string }[] = [];
   const top = box('edge edge-top', 0, 0, innerWidth, 40);
-  top.append(el('div', 'edge-label', 'Пауза'));
-  items.push({ id: 'pause', e: top, edge: true, label: 'вдоль верхнего края экрана' });
+  top.append(el('div', 'edge-label', 'Ещё'));
+  items.push({ id: 'more', e: top, edge: true, label: 'вдоль верхнего края экрана' });
+  const left = box('edge edge-left', 0, 44, 40, innerHeight - 88);
+  left.append(el('div', 'edge-label', 'Пауза'));
+  items.push({ id: 'pause', e: left, edge: true, label: 'вдоль левого края экрана, сверху вниз' });
   const bottom = box('edge edge-bottom', 0, innerHeight - 40, innerWidth, 40);
   bottom.append(el('div', 'edge-label', 'Назад'));
   items.push({ id: 'back', e: bottom, edge: true, label: 'вдоль нижнего края экрана' });
+  const right = box('edge edge-right', innerWidth - 40, 44, 40, innerHeight - 88);
+  right.append(el('div', 'edge-label', 'Подтвердить'));
+  items.push({ id: 'confirm', e: right, edge: true, label: 'вдоль правого края экрана, сверху вниз' });
   const S = G.S, bx = G.boardX, by = G.boardY + EDGE;
   for (const q of [2, 3, 0, 1]) items.push({ id: `sector:${q}`, e: box('sector trial', bx + (q % 2) * (S / 2), by + (q >= 2 ? S / 2 : 0), S / 2, S / 2), edge: false, label: 'по рамке четверти доски' });
-  const gw = (G.sideW - 16) / 2, gh = (G.sideH - 160) / 2, gx0 = G.sideX, gy0 = G.sideY + EDGE + 140;
-  for (let k = 0; k < 4; k++) items.push({ id: `tile:${k}`, e: box('tile trial', gx0 + (k % 2) * (gw + 16), gy0 + Math.floor(k / 2) * (gh + 16), gw, gh), edge: false, label: 'по рамке плитки' });
+  // две плитки, как в игре: на экране всегда строго 2 варианта
+  const gw = G.sideW, gh = (G.sideH - 160) / 2, gx0 = G.sideX, gy0 = G.sideY + EDGE + 140;
+  for (let k = 0; k < 2; k++) items.push({ id: `tile:${k}`, e: box('tile trial', gx0, gy0 + k * (gh + 16), gw, gh), edge: false, label: k ? 'по рамке нижней плитки' : 'по рамке верхней плитки' });
   const msg = box('follow-note', G.sideX, G.sideY + EDGE, G.sideW, 120);
-  const ph = phases(items.length - 2);
+  // фазы — как в игре: четверти доски вместе, плитки вместе (на одном экране не больше 4 рамок)
+  const ph = [...phases(4), ...phases(2)];
   const targets = items.map((it, i) => {
     const r = it.e.getBoundingClientRect();
-    return it.edge
-      ? { id: it.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'hline' as const, hw: r.width / 2 - 40, hh: 0, dir: 1, phase: it.id === 'back' ? Math.PI : 0, strict: true, periodMs: (4 * (r.width / 2 - 40) * 1000) / EDGE_SPEED }
-      : { id: it.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: CIRCLE_R, shape: 'circle' as const, dir: i % 2 ? -1 : 1, phase: ph[i - 2] };
+    const c = { id: it.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0 };
+    if (it.id === 'pause' || it.id === 'confirm') return { ...c, shape: 'vline' as const, hw: 0, hh: r.height / 2 - 40, dir: 1, phase: it.id === 'pause' ? Math.PI / 2 : (3 * Math.PI) / 2, strict: true, periodMs: (4 * (r.height / 2 - 40) * 1000) / EDGE_SPEED };
+    if (it.edge) return { ...c, shape: 'hline' as const, hw: r.width / 2 - 40, hh: 0, dir: 1, phase: it.id === 'back' ? Math.PI : 0, strict: true, periodMs: (4 * (r.width / 2 - 40) * 1000) / EDGE_SPEED };
+    return { ...c, shape: 'rect' as const, ...framePath(r, it.id.startsWith('sector') ? 16 : 9), dir: i % 2 ? -1 : 1, phase: ph[i - 4] };
   });
-  const res: Record<string, { own: number; other: number }> = {};
+  // свет каждой цели записывается целиком: сначала по этим кадрам строится карта взгляда,
+  // потом по ней же считается, узнаёт ли игра каждую цель среди остальных
+  const probe = new PursuitSelector({ periodMs: CIRCLE_MS });
+  const recs: { t0: number; frames: { t: number; f: number[] | null; p: Point | null }[] }[] = [];
   for (let i = 0; i < items.length; i++) {
     const it = items[i], tg = targets[i];
     for (const x of items) x.e.classList.toggle('dim', x !== it);
     msg.textContent = `Следите глазами за светом ${it.label}`;
-    const light = el('div', it.edge ? 'pdot' : 'pdot round');
+    const light = el('div', 'pdot');
     it.e.append(light);
-    // все цели «движутся» для подсчёта, светится только одна — так видно, не спутает ли игра её с другими
-    const sel = new PursuitSelector({ periodMs: CIRCLE_MS, windowMs: 3000, minScore: 2, edgeMin: 2 });
-    sel.setTargets(targets);
-    const own: number[] = [], other: number[] = [];
     const t0 = performance.now(), dur = it.edge ? 7000 : 5000;
-    handler = (smp) => {
-      sel.update(smp.t, smp.status === 'ok' ? smp.point : null);
-      if (smp.t - t0 < 2500 || !sel.scores.size) return;
-      own.push(sel.scores.get(it.id) ?? 0);
-      const o = [...sel.scores].filter(([k]) => k !== it.id).sort((a, b) => b[1] - a[1])[0];
-      other.push(o[1]);
-      (sessionData.followWho ??= {} as Record<string, string>) && ((sessionData.followWho as Record<string, string>)[it.id] = o[0]);
-    };
+    const rec = { t0, frames: [] as { t: number; f: number[] | null; p: Point | null }[] };
+    recs.push(rec);
+    handler = (smp) => rec.frames.push({ t: smp.t, f: smp.status === 'ok' ? smp.features : null, p: smp.status === 'ok' ? smp.point : null });
     await new Promise<void>((resolve) => {
       const step = () => {
         const t = performance.now();
-        const d = sel.dot(tg, t);
+        const d = probe.dot(tg, t);
         const r = it.e.getBoundingClientRect();
-        light.style.transform = `translate(${d.x - r.left}px, ${d.y - r.top}px)`;
+        light.style.transform = `translate(${d.x - r.left}px, ${d.y - r.top}px)${tg.shape === 'vline' || (tg.shape === 'rect' && onVerticalEdge(tg, probe.angle(tg, t))) ? ' rotate(90deg)' : ''}`;
         if (t - t0 < dur) requestAnimationFrame(step);
         else resolve();
       };
@@ -455,20 +470,140 @@ async function followTrial(dot: HTMLElement, note: HTMLElement) {
     });
     handler = null;
     light.remove();
+  }
+  for (const x of items) x.e.classList.remove('dim');
+  // карта: кадр ↔ где был свет чуть раньше (глаз догоняет свет примерно через 0,15 с)
+  const LAG = 150;
+  let fitted = false;
+  if (fit && !settings.mouse) {
+    const pairs: { f: number[]; x: number; y: number }[] = [];
+    recs.forEach((r, i) => {
+      for (const fr of r.frames) {
+        if (!fr.f || fr.t - r.t0 < 900) continue; // первые доли секунды взгляд ещё ищет свет
+        const d = probe.dot(targets[i], fr.t - LAG);
+        pairs.push({ f: fr.f, x: d.x, y: d.y });
+      }
+    });
+    try {
+      calibrator.mode = 'eyes';
+      calibrator.setFromTrace(pairs, 24);
+      fitted = true;
+    } catch (e) {
+      console.warn('[follow] карта не построена', e);
+      sessionData.followFit = { pairs: pairs.length, ok: false };
+      layer.remove();
+      dot.style.display = '';
+      return false;
+    }
+  }
+  // точки взгляда по кадрам: заново через новую карту или те, что были (мышь, старая карта)
+  const sm = new GazeSmoother(0.35, 0.002);
+  const pts = recs.map((r) =>
+    r.frames.map((fr) => {
+      if (fitted && fr.f) return { t: fr.t, p: sm.push(calibrator.predict(fr.f)!, fr.t) as Point | null };
+      return { t: fr.t, p: fr.p };
+    }),
+  );
+  const res: Record<string, { own: number; other: number }> = {};
+  const errs: number[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i], r = recs[i];
+    // все цели группы «движутся» для подсчёта, светилась только одна — так видно, не спутает ли игра её с другими
+    const sel = new PursuitSelector({ periodMs: CIRCLE_MS, windowMs: 3000, minScore: 2, edgeMin: 2 });
+    // как в игре: на экране вместе либо четверти, либо плитки, плюс «Пауза» и «Назад»
+    const group = it.id.startsWith('tile') ? 'tile' : 'sector';
+    sel.setTargets(targets.filter((x) => EDGE_IDS.includes(x.id) || x.id.startsWith(it.edge ? 'sector' : group)));
+    const own: number[] = [], other: number[] = [], dist: number[] = [];
+    for (const { t, p } of pts[i]) {
+      sel.update(t, p);
+      if (p && t - r.t0 >= 900) {
+        const d = probe.dot(targets[i], t - LAG);
+        dist.push(Math.hypot(p.x - d.x, p.y - d.y));
+      }
+      if (t - r.t0 < 2500 || !sel.scores.size) continue;
+      own.push(sel.scores.get(it.id) ?? 0);
+      const o = [...sel.scores].filter(([k]) => k !== it.id).sort((a, b) => b[1] - a[1])[0];
+      other.push(o[1]);
+      (sessionData.followWho ??= {} as Record<string, string>) && ((sessionData.followWho as Record<string, string>)[it.id] = o[0]);
+    }
+    if (dist.length >= 10) errs.push(percentile(dist, 0.5));
     if (own.length >= 10) res[it.id] = { own: percentile(own, 0.75), other: percentile(other, 0.75) };
   }
   layer.remove();
   dot.style.display = '';
   sessionData.followTrial = res;
+  if (fitted) {
+    calibrator.setValidationErrors(errs);
+    saveCalibration();
+    sessionData.followFit = { ok: true, errs: errs.map(Math.round) };
+  }
   profile.edgeTuned = true;
-  const r = (id: string) => res[id]?.own;
-  const edges = ['pause', 'back'].map(r).filter((v): v is number => v !== undefined);
-  const tiles = Object.keys(res).filter((k) => k !== 'pause' && k !== 'back').map(r) as number[];
+  const sc = (id: string) => res[id]?.own;
+  const EDGES = EDGE_IDS;
+  const edges = EDGES.map(sc).filter((v): v is number => v !== undefined);
+  const tiles = Object.keys(res).filter((k) => !EDGES.includes(k)).map(sc) as number[];
   const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, Math.round(v * 100) / 100));
   // порог — чуть ниже того, что получилось у игрока, но не ниже 0,6: случайные совпадения не проходят
-  if (edges.length === 2 && Math.min(...edges) > 0.5) profile.edgeMin = clamp(Math.min(...edges) - 0.1, 0.6, 0.85);
+  if (edges.length === 4 && Math.min(...edges) > 0.5) profile.edgeMin = clamp(Math.min(...edges) - 0.1, 0.6, 0.85);
   if (tiles.length >= 4 && percentile(tiles, 0.5) > 0.5) profile.purMin = clamp(percentile(tiles, 0.5) - 0.12, 0.6, 0.85);
   saveProf();
+  return true;
+}
+
+/**
+ * Начало для выбора слежением: короткая проверка лица (на экране настройки), потом обвести
+ * глазами настоящие кнопки — по этому строится карта взгляда, — потом выбор цвета и игра.
+ */
+async function runFollowSetup() {
+  const { dot, note } = calibScreen();
+  smoother.reset();
+  note.textContent = 'Сейчас по очереди засветится рамка вокруг кнопок. Просто ведите глазами за светом.';
+  await sleep(2500);
+  note.textContent = '';
+  const ok = await followTrial(dot, note, true);
+  if (!ok) {
+    // глаз почти не было видно: ещё одна попытка, при второй неудаче — обычная калибровка точками
+    if (!sessionData.followRetry) {
+      sessionData.followRetry = true;
+      note.textContent = 'Глаза было плохо видно. Сядьте прямо перед камерой — попробуем ещё раз.';
+      await sleep(3000);
+      return runFollowSetup();
+    }
+    return runCalibration();
+  }
+  smoother.reset();
+  if (!profile.sizeManual) {
+    profile.size = chooseTileSize(calibrator.errorP80(), tilesGeometry(innerWidth, innerHeight, profile.side));
+    saveProf();
+  }
+  chooseColor();
+}
+
+/** Выбор «белые или чёрные» перед игрой. Незаконченная партия тем же цветом продолжается. */
+function chooseColor() {
+  const saved = storage.get(SAVE_KEY);
+  const cont = (c: 'w' | 'b') => (saved && profile.playing === c ? ' — продолжить партию' : '');
+  halvesScreen(
+    '<b>Настройка готова.</b><br>Чем играете?',
+    ['Белыми', 'Посмотрите сюда' + cont('w')],
+    ['Чёрными', 'Посмотрите сюда' + cont('b')],
+    (side) => {
+      const c = side === 'left' ? 'w' : 'b';
+      profile.color = c;
+      if (profile.playing !== c) {
+        profile.playing = c;
+        storage.set(SAVE_KEY, '');
+      }
+      saveProf();
+      showGame();
+    },
+  );
+  // взгляд ещё на последней цели настройки — первые 2 секунды выбор не засчитывается
+  const h = handler;
+  handler = null;
+  setTimeout(() => {
+    if (handler === null && document.querySelector('.halves')) handler = h;
+  }, 2000);
 }
 
 async function recordPoints(points: [number, number][], dot: HTMLElement, note: HTMLElement): Promise<PointRecording[]> {
@@ -553,9 +688,16 @@ function loadCalibration(): boolean {
 const PURSUIT_ADAPT = false;
 /** скорость света вдоль краёв экрана, px/с — спокойное слежение */
 const EDGE_SPEED = 115;
-/** огонёк в целях: круг радиуса CIRCLE_R за CIRCLE_MS — ~95 px/с, как у полос по краям */
-const CIRCLE_R = 60;
-const CIRCLE_MS = 4000;
+/** свет по рамке вокруг блока: одна скорость на всех блоках, px/с (не время круга — иначе на большом блоке летит) */
+const FRAME_SPEED = 200;
+/** рамка не длиннее этого: на большом блоке («Подтвердить») — вокруг надписи, чтобы в окне слежения были углы */
+const FRAME_MAX_W = 360, FRAME_MAX_H = 260;
+const CIRCLE_MS = 6000;
+/** путь света по рамке блока r (inset — отступ от края) */
+function framePath(r: DOMRect, inset: number) {
+  const hw = Math.min(r.width / 2 - inset, FRAME_MAX_W / 2), hh = Math.min(r.height / 2 - inset, FRAME_MAX_H / 2);
+  return { hw, hh, periodMs: ((4 * (hw + hh)) / FRAME_SPEED) * 1000 };
+}
 const QUICK_POINTS: [number, number][] = [[0.3, 0.35], [0.7, 0.65]];
 const TUNE_POINTS: [number, number][] = [[0.5, 0.5], [0.1, 0.12], [0.9, 0.12], [0.9, 0.88], [0.1, 0.88]];
 
@@ -1069,7 +1211,7 @@ function showTilesGame() {
   // партия и шаг выбора переживают перерисовку экрана (смена размера окна, перекалибровку):
   // пауза не снимается сама, выбранная фигура не теряется
   if (!tilesSession) {
-    const c = new GameController({ needsZoom: () => false, save: (pgn) => storage.set(SAVE_KEY, pgn) }, storage.get(SAVE_KEY) ?? undefined, profile.playing);
+    const c = new GameController({ needsZoom: () => false, save: (pgn) => storage.set(SAVE_KEY, pgn) }, storage.get(SAVE_KEY) || undefined, profile.playing);
     tilesSession = {
       ctl: c,
       flow: new TileFlow(c),
@@ -1095,11 +1237,13 @@ function showTilesGame() {
   // крупный режим: пока выбирают четверть, доска большая; когда выбирают плитками — доска меньше, плитки крупнее
   const layoutKey = `${flow.big}|${flow.big && flow.pickingSector}|${ctl.player}`;
   const flip = ctl.player === 'b';
-  // при слежении «Пауза» и «Назад» — полоски вдоль верхнего и нижнего края экрана, для них место по краям
+  // при слежении команды — свет вдоль краёв экрана: «Ещё» сверху, «Пауза» слева, «Подтвердить» справа, «Назад» снизу
   const EDGE = profile.select === 'pursuit' ? 48 : 0;
-  const G = tilesGeometry(innerWidth, innerHeight - 2 * EDGE, profile.side, !flow.big ? 0.44 : flow.pickingSector ? 0.55 : 0.34);
+  const G = tilesGeometry(innerWidth - 2 * EDGE, innerHeight - 2 * EDGE, profile.side, !flow.big ? 0.44 : flow.pickingSector ? 0.55 : 0.34);
   G.boardY += EDGE;
   G.sideY += EDGE;
+  G.boardX += EDGE;
+  G.sideX += EDGE;
   const S = G.S;
   const root = el('div', 'game');
   const viewport = el('div', 'viewport');
@@ -1119,15 +1263,36 @@ function showTilesGame() {
   side.append(status, grid, navRow);
   const banner = el('div', 'banner', '');
   banner.hidden = true;
-  const edgeTop = el('div', 'edge edge-top');
-  edgeTop.id = 'edge-pause';
-  const EDGE_TEXT: Record<string, string> = { pause: 'Пауза — следите за светом вдоль верхнего края', back: 'Назад — следите за светом вдоль нижнего края' };
-  edgeTop.append(el('div', 'edge-label', EDGE_TEXT.pause));
-  const edgeBottom = el('div', 'edge edge-bottom');
-  edgeBottom.id = 'edge-back';
-  edgeBottom.append(el('div', 'edge-label', EDGE_TEXT.back));
-  edgeTop.hidden = edgeBottom.hidden = true;
-  root.append(viewport, side, banner, edgeTop, edgeBottom);
+  const EDGE_TEXT: Record<string, string> = {
+    more: 'Ещё варианты — следите за светом вдоль верхнего края',
+    pause: 'Пауза — свет вдоль левого края',
+    confirm: 'Подтвердить ход — свет вдоль правого края',
+    back: 'Назад — следите за светом вдоль нижнего края',
+  };
+  const EDGE_DONE: Record<string, string> = { more: '✓ Ещё', pause: '✓ Пауза', back: '✓ Назад', confirm: '✓ Подтверждено' };
+  const edgeEl = (id: string, cls: string) => {
+    const e = el('div', `edge ${cls}`);
+    e.id = `edge-${id}`;
+    e.append(el('div', 'edge-label', EDGE_TEXT[id]));
+    e.hidden = true;
+    return e;
+  };
+  const edgeTop = edgeEl('more', 'edge-top');
+  const edgeLeft = edgeEl('pause', 'edge-left');
+  const edgeBottom = edgeEl('back', 'edge-bottom');
+  const edgeRight = edgeEl('confirm', 'edge-right');
+  // после выбора командой с края — крупное «✓ …» на секунду, чтобы было видно: сработало
+  const flash = el('div', 'edge-flash');
+  flash.hidden = true;
+  let flashTimer = 0;
+  const showFlash = (id: string) => {
+    if (!EDGE_DONE[id]) return;
+    flash.textContent = EDGE_DONE[id];
+    flash.hidden = false;
+    clearTimeout(flashTimer);
+    flashTimer = window.setTimeout(() => (flash.hidden = true), 1200);
+  };
+  root.append(viewport, side, banner, edgeTop, edgeLeft, edgeRight, edgeBottom, flash);
   app.append(root);
 
   const gt = new GazeTargets();
@@ -1143,7 +1308,7 @@ function showTilesGame() {
   const setDwell = () => (gt.sel.opts.dwellMs = pursuitOn ? 1e9 : dwellMs());
   setDwell();
   // спокойный темп: полоска света обходит рамку плитки за 4 с
-  // одна спокойная скорость: огонёк кружит в центре цели, у краёв экрана свет идёт ~115 px/с во всю ширину
+  // одна спокойная скорость: свет по рамке блока 200 px/с, у краёв экрана свет идёт ~115 px/с во всю ширину
   const pur = new PursuitSelector({ periodMs: CIRCLE_MS, windowMs: 3000, minScore: profile.purMin, holdMs: profile.purHold, edgeMin: profile.edgeMin, edgeFlat: profile.edgeFlat });
   // подстройка строгости: ошибочный выбор (сразу «Назад») — строже; долго не выходит выбрать — мягче
   let lastPick: { id: string; t: number } | null = null;
@@ -1300,7 +1465,7 @@ function showTilesGame() {
       step = 'Шаг 1. Выберите четверть доски с фигурой — или сразу лучший ход справа.';
       help = 'Справа — ходы, которые советует игра: выбрали — останется только подтвердить.' + (ctl.game.history().length >= 2 ? ' «Вернуть ход» — отменить свой ход и ответ чёрных.' : '');
     } else if (ph === 'piece' && flow.big && flow.pickingSector) {
-      step = flow.step === 'move' ? `Шаг 3. В какую часть доски пойдёт ${pieceName(flow.from)}?` : profile.select === 'pursuit' ? 'Шаг 1. Следите за огоньком в той четверти доски, где фигура.' : 'Шаг 1. Посмотрите на четверть доски, где фигура.';
+      step = flow.step === 'move' ? `Шаг 3. В какую часть доски пойдёт ${pieceName(flow.from)}?` : profile.select === 'pursuit' ? 'Шаг 1. Следите за светом вокруг той четверти доски, где фигура.' : 'Шаг 1. Посмотрите на четверть доски, где фигура.';
       help = `Держите взгляд на четверти ${sec} с, пока не заполнится кольцо. Потом покажутся крупные плитки${flow.step === 'move' ? ' с клетками' : ' с фигурами'}.`;
       if (flow.step === 'move') help += ' «Назад» — выбрать другую фигуру.';
     } else if (ph === 'piece') {
@@ -1356,8 +1521,8 @@ function showTilesGame() {
     if (profile.select === 'pursuit' && (ph === 'piece' || ph === 'confirm' || ph === 'paused' || ph === 'over' || ph === 'promo' || ph === 'bot')) {
       // выбор слежением: одна понятная фраза вместо «держите взгляд»
       const before = help;
-      const what = ph === 'confirm' ? `Чтобы сделать ход — следите за огоньком в «Подтвердить»${profile.blink ? ' или закройте глаза на секунду' : ''}.` : '';
-      help = `Следите глазами за маленьким огоньком, который медленно кружит в нужной плитке, — она станет светло-зелёной, а при выборе тёмно-зелёной. ${what} «Пауза» — свет вдоль верхнего края экрана, «Назад» — вдоль нижнего.`;
+      const what = ph === 'confirm' ? `Чтобы сделать ход — следите за светом вдоль правого края экрана${profile.blink ? ' или закройте глаза на секунду' : ''}.` : '';
+      help = `Следите глазами за светом, который медленно идёт по рамке вокруг нужного блока, — она станет светло-зелёной, а при выборе тёмно-зелёной. ${what} Команды — свет вдоль краёв экрана: сверху «Ещё», слева «Пауза», справа «Подтвердить», снизу «Назад».`;
       if (ph === 'bot' && !T.botFailed) help = 'Подождите несколько секунд.';
       if (ph === 'piece' && flow.showingLikely) help = before + ' ' + help.split('. ')[0] + '.';
     }
@@ -1371,16 +1536,18 @@ function showTilesGame() {
       // путь — по рамке плитки, чуть внутри края
       if (p.edge) {
         // туда-обратно во всю ширину края, медленно (EDGE_SPEED); «Пауза» и «Назад» — в противоположные стороны
+        if (p.id === 'pause' || p.id === 'confirm') return { id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'vline' as const, hw: 0, hh: r.height / 2 - 40, dir: 1, phase: p.phase, strict: true, periodMs: (4 * (r.height / 2 - 40) * 1000) / EDGE_SPEED, rect: r, p };
         return { id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'hline' as const, hw: r.width / 2 - 40, hh: 0, dir: 1, phase: p.phase, strict: true, periodMs: (4 * (r.width / 2 - 40) * 1000) / EDGE_SPEED, rect: r, p };
       }
       // маленький медленный круг в центре цели: одинаковый размер и скорость во всех плитках
-      return { id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: CIRCLE_R, shape: 'circle' as const, dir: p.dir, phase: p.phase, rect: r, p };
+      return { id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'rect' as const, ...framePath(r, p.el.classList.contains('sector') ? 16 : 9), dir: p.dir, phase: p.phase, rect: r, p };
     });
   }
   function placeDots(t: number) {
     for (const tg of purTargets()) {
       const d = pur.dot(tg, t);
-      tg.p.dot.style.transform = `translate(${d.x - tg.rect.left}px, ${d.y - tg.rect.top}px)`;
+      const vert = tg.shape === 'vline' || (tg.shape === 'rect' && onVerticalEdge(tg, pur.angle(tg, t)));
+      tg.p.dot.style.transform = `translate(${d.x - tg.rect.left}px, ${d.y - tg.rect.top}px)${vert ? ' rotate(90deg)' : ''}`;
     }
   }
   if (pursuitOn) {
@@ -1445,24 +1612,25 @@ function showTilesGame() {
     // полоски света: у каждой цели своя фаза
     purEls = [];
     pur.reset();
-    edgeTop.querySelector('.pdot')?.remove();
-    edgeBottom.querySelector('.pdot')?.remove();
+    for (const e of [edgeTop, edgeLeft, edgeRight, edgeBottom]) e.querySelector('.pdot')?.remove();
     flow.edges = pursuitOn;
     if (pursuitOn) {
       const ids = [...map.keys()];
       const ph = phases(ids.length);
       ids.forEach((id, i) => {
         const e = map.get(id)!;
-        const dot = el('div', 'pdot round'); // маленький бледный огонёк
+        const dot = el('div', 'pdot'); // мягкая полоска света, идёт по рамке вокруг блока
         e.append(dot);
         // соседние цели — в разные стороны, так их движения не похожи друг на друга
         purEls.push({ id, el: e, dot, phase: ph[i], dir: i % 2 ? -1 : 1, edge: false });
       });
-      // «Пауза» вверху и «Назад» внизу: свет ходит туда-обратно в противофазе
+      // «Ещё» вверху, «Пауза» слева, «Назад» внизу: свет ходит туда-обратно, у верха и низа — в противофазе
       const et = flow.edgeTargets();
-      edgeTop.hidden = !et.pause;
+      edgeTop.hidden = !et.more;
+      edgeLeft.hidden = !et.pause;
       edgeBottom.hidden = !et.back;
-      for (const [on, id, e, phase] of [[et.pause, 'pause', edgeTop, 0], [et.back, 'back', edgeBottom, Math.PI]] as const) {
+      edgeRight.hidden = !et.confirm;
+      for (const [on, id, e, phase] of [[et.more, 'more', edgeTop, 0], [et.pause, 'pause', edgeLeft, Math.PI / 2], [et.back, 'back', edgeBottom, Math.PI], [et.confirm, 'confirm', edgeRight, (3 * Math.PI) / 2]] as const) {
         if (!on) continue;
         const dot = el('div', 'pdot');
         e.append(dot);
@@ -1631,7 +1799,7 @@ function showTilesGame() {
         return showTilesGame();
       case 'recal':
         handler = null;
-        return runCalibration();
+        return profile.select === 'pursuit' ? runFollowSetup() : runCalibration();
       case 'tune':
         handler = null;
         return runTune();
@@ -1806,7 +1974,7 @@ function showTilesGame() {
         const pr = pur.progress(p.id, s.t);
         const counting = pur.focused === p.id && pr < 1 && !purFire;
         p.el.classList.toggle('counting', counting);
-        const txt = purFire === p.id ? (p.id === 'back' ? 'Назад' : 'Пауза') : counting ? `Не отводите взгляд… ${Math.min(3, Math.floor(pr * 3) + 1)}` : EDGE_TEXT[p.id];
+        const txt = purFire === p.id ? EDGE_DONE[p.id] : counting ? `Не отводите взгляд… ${Math.min(3, Math.floor(pr * 3) + 1)}` : EDGE_TEXT[p.id];
         if (lab.textContent !== txt) lab.textContent = txt;
       }
       // игра видит слежение за одной целью — остальные полоски почти гаснут
@@ -1886,6 +2054,7 @@ function showTilesGame() {
       const id = purFire;
       if (purPending) return;
       purPending = true;
+      if (purEls.some((p) => p.edge && p.id === id)) showFlash(id);
       setTimeout(() => {
         purPending = false;
         if (gen === T.gen && root.isConnected && tileById.has(id)) onActivate(id, null);
@@ -1982,7 +2151,7 @@ function showGame() {
   };
   const ctl = new GameController(
     { needsZoom, save: (pgn) => storage.set(SAVE_KEY, pgn) },
-    storage.get(SAVE_KEY) ?? undefined,
+    storage.get(SAVE_KEY) || undefined,
   );
   (window as any).__game = ctl;
   const gt = new GazeTargets();
@@ -2239,7 +2408,8 @@ if (settings.mouse) {
     const { dot, note } = calibScreen();
     followTrial(dot, note).then(() => {
       (window as any).__followDone = true;
-      showGame();
+      if (params.has('color')) chooseColor();
+      else showGame();
     });
   } else showGame();
 } else showSetup();

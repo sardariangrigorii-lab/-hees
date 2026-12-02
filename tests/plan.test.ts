@@ -340,14 +340,27 @@ describe('вероятные ходы и «Вернуть ход» на виду
     flow.restart();
     expect(ids(flow)).toEqual(['likely:0', 'likely:1']);
     expect(flow.pickingSector).toBe(true);
-    expect(flow.edgeTargets()).toEqual({ pause: true, back: false });
+    expect(flow.edgeTargets()).toMatchObject({ pause: true, back: false });
     flow.activate('likely:1');
     expect(ctl.phase).toBe('confirm');
-    expect(ids(flow)).toEqual(['confirm']);
-    expect(flow.edgeTargets()).toEqual({ pause: true, back: true });
+    // «Подтвердить» — свет вдоль правого края, в середине плиток нет
+    expect(ids(flow)).toEqual([]);
+    expect(flow.edgeTargets()).toMatchObject({ pause: true, back: true, confirm: true, more: false });
     flow.activate('back');
     expect(flow.from).toBe('g1');
     expect(ids(flow)).toContain('move:f3');
+  });
+  it('при слежении на экране строго 2 фигуры, «Ещё» — край экрана', () => {
+    const { flow } = mk();
+    flow.restart();
+    flow.activate('sector:3'); // правый нижний угол белых: 6–8 фигур
+    expect(ids(flow).length).toBe(2);
+    expect(ids(flow)).not.toContain('more');
+    expect(flow.edgeTargets().more).toBe(true);
+    const first = ids(flow);
+    flow.activate('more');
+    expect(ids(flow)).not.toEqual(first);
+    expect(ids(flow).length).toBeLessThanOrEqual(2);
   });
   it('в четверти первой идёт фигура с лучшим ходом, и её лучший ход — первым', () => {
     const { flow } = mk();

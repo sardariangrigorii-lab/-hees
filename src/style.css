@@ -240,6 +240,14 @@ textarea.report-text { display: block; width: min(90vw, 640px); height: 90px; ma
   background: rgba(255, 255, 255, .03); transition: background-color .25s; }
 .edge-top { top: 0; }
 .edge-bottom { bottom: 0; }
+.edge-left { top: 44px; bottom: 44px; right: auto; width: 40px; height: auto; }
+.edge-left .edge-label { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; }
+.edge.edge-left.counting { width: 56px; height: auto; }
+.edge-right { top: 44px; bottom: 44px; left: auto; right: 0; width: 40px; height: auto; }
+.edge-right .edge-label { writing-mode: vertical-rl; white-space: nowrap; }
+.edge.edge-right.counting { width: 56px; height: auto; }
+.edge-flash { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 30; pointer-events: none;
+  background: #155a35; color: #fff; font-size: 44px; font-weight: 700; padding: 24px 48px; border-radius: 20px; box-shadow: 0 8px 40px rgba(0,0,0,.5); }
 .edge-label { font-size: 15px; color: #8d96a5; pointer-events: none; }
 .edge.following { background: rgba(110, 200, 140, .3); }
 .edge.counting { background: #2e8b57; height: 56px; }

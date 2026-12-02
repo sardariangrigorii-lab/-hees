@@ -396,7 +396,7 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   void settle;
   const st = () => page.evaluate(() => ({ ph: window.__game.phase, step: window.__flow.step, h: window.__game.game.history().length }));
   check((await page.locator('.pdot').count()) === 3 && (await page.isVisible('#edge-pause')) && !(await page.isVisible('#edge-back')),
-    'на каждой цели свой огонёк: 2 четверти и «Пауза» вдоль верхнего края');
+    'на каждой цели свой огонёк: 2 четверти и «Пауза» вдоль левого края');
   await page.mouse.move(300, 600, { steps: 3 });
   await page.waitForTimeout(3500);
   check((await st()).step === 'type', 'неподвижный взгляд ничего не выбирает');
@@ -405,6 +405,19 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   await page.waitForSelector('#edge-back .pdot');
   await settle();
   check((await st()).step === 'piece', 'показаны фигуры четверти');
+  {
+    const n = await page.locator('.tiles-grid .tile').count();
+    const pages = await page.evaluate(() => window.__flow.pages());
+    check(n <= 2 && !(await page.isVisible('#tile-more')), `на экране не больше 2 плиток, без плитки «Ещё» (${n}, страниц ${pages})`);
+    if (pages > 1) {
+      check(await page.isVisible('#edge-more'), '«Ещё» — свет вдоль верхнего края');
+      const before = await page.evaluate(() => window.__flow.page);
+      check(await follow('#edge-more', 30000, { x: 0, y: 15 }), 'слежение за верхним краем листает дальше');
+      await settle();
+      check((await page.evaluate(() => window.__flow.page)) !== before, 'показаны следующие 2 фигуры');
+      while ((await page.evaluate(() => window.__flow.page)) !== 0) { await follow('#edge-more', 30000, { x: 0, y: 15 }); await settle(); }
+    }
+  }
   // свет «Назад» проходит от края до края экрана
   const xs = [];
   for (let k = 0; k < 40; k++) {
@@ -433,18 +446,23 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   check(await follow(await first()), 'слежение выбирает фигуру (первой — с лучшим ходом)');
   await settle();
   check(await follow(await first()), 'слежение выбирает поле');
-  await page.waitForSelector('#tile-confirm .pdot');
-  check((await page.locator('.tiles-grid .tile').count()) === 1, '«Подтвердить» — одна плитка на весь блок');
+  await page.waitForSelector('#edge-confirm .pdot');
+  check((await page.locator('.tiles-grid .tile').count()) === 0, '«Подтвердить» — свет вдоль правого края, в середине только доска');
   await page.screenshot({ path: out + 'pursuit-confirm.png' });
   await settle();
-  check(await follow('#tile-confirm'), 'слежение подтверждает ход');
+  let sawFlash = false;
+  const fw = setInterval(async () => { if (/Подтверждено/.test(await page.locator('.edge-flash:visible').innerText().catch(() => ''))) sawFlash = true; }, 100);
+  check(await follow('#edge-confirm', 20000, { x: -15, y: 0 }), 'слежение за правым краем подтверждает ход');
+  await page.waitForTimeout(600);
+  clearInterval(fw);
+  check(sawFlash, 'после подтверждения крупно «✓ Подтверждено»');
   await page.waitForFunction(() => window.__game.game.history().length === 2, null, { timeout: 20000 });
   check(true, 'ход сделан слежением со сдвигом взгляда 170 px, чёрные ответили');
   check(await page.evaluate(() => (window.__session.pursuit ?? []).some((x) => x.pick === 'confirm')), 'оценки целей записаны в данные для Claude');
   await page.waitForSelector('#tile-undo .pdot', { timeout: 20000 });
   check(await page.locator('.piece.ghost').count() <= 1, 'ход соперника — фигура едет плавно');
   await settle();
-  check(await follow('#edge-pause', 16000, { x: 0, y: 15 }), 'свет вдоль верхнего края — «Пауза»');
+  check(await follow('#edge-pause', 16000, { x: 15, y: 0 }), 'свет вдоль левого края сверху вниз — «Пауза»');
   await settle();
   check((await st()).ph === 'paused', 'пауза открылась');
   check(errors.length === 0, `нет ошибок на странице ${errors.join('; ')}`);
@@ -463,13 +481,16 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   const t0 = Date.now();
   while (!(await page.evaluate(() => window.__followDone)) && Date.now() - t0 < 90000) {
     const b = await page.locator('.follow-trial .pdot').boundingBox().catch(() => null);
-    if (b) await page.mouse.move(b.x + b.width / 2 - 120, b.y + b.height / 2 + (b.y < 100 ? 20 : b.y > 700 ? -20 : 70));
+    // сдвиг взгляда, как у неточной калибровки (у краёв экрана — только по вертикали)
+    // у верхнего и нижнего края — сдвиг только по вертикали, у боковых — только по горизонтали
+    const vEdge = b && (b.x < 50 || b.x > 1360), hEdge = b && (b.y < 50 || b.y > 730);
+    if (b) await page.mouse.move(b.x + b.width / 2 + (hEdge ? 0 : vEdge ? (b.x < 50 ? 15 : -15) : b.x > 1100 ? -70 : 70), b.y + b.height / 2 + (vEdge ? 0 : b.y < 50 ? 20 : b.y > 730 ? -20 : 50));
     await page.waitForTimeout(25);
   }
   const res = await page.evaluate(() => window.__session.followTrial);
   const prof = await page.evaluate(() => JSON.parse(localStorage.getItem('chess-gaze-profile')));
   const ids = Object.keys(res ?? {});
-  check(ids.length === 10, `настройка прошла по 10 целям (${ids.join(', ')})`);
+  check(ids.length === 10, `настройка прошла по 10 целям (4 края, 4 четверти, 2 плитки) (${ids.join(', ')})`);
   check(ids.every((k) => res[k].own > 0.8 && res[k].own - res[k].other > 0.25), 'каждая цель узнаётся среди остальных: ' + ids.map((k) => `${k} ${res[k].own.toFixed(2)}/${res[k].other.toFixed(2)}`).join(', '));
   check(prof.edgeTuned && prof.edgeMin >= 0.6 && prof.purMin >= 0.6, `пороги подобраны: края ${prof.edgeMin}, плитки ${prof.purMin}`);
   check(errors.length === 0, `нет ошибок на странице ${errors.join('; ')}`);
@@ -514,7 +535,7 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   await page.screenshot({ path: out + 'setup.png' });
   // калибровка: кадры камеры должны продолжать приходить, когда экран настройки сменился
   const before = await page.evaluate(() => window.__stats.total);
-  await page.click('text=Начать калибровку');
+  await page.click('button:text-is("Начать")');
   await page.waitForTimeout(4000);
   const after = await page.evaluate(() => window.__stats.total);
   check(after - before > 20, `во время калибровки кадры идут: ${after - before} за 4 с`);
@@ -527,7 +548,8 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   const page = await browser.newPage({ viewport: { width: 1440, height: 820 } });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  await page.addInitScript(() => { if (!location.search.includes('keep')) localStorage.clear(); });
+  // выбор задержкой взгляда — прежний путь с точками
+  await page.addInitScript(() => { if (!location.search.includes('keep')) { localStorage.clear(); localStorage.setItem('chess-gaze-profile', JSON.stringify({ select: 'dwell' })); } });
   await page.goto(base + '?synthetic=1&dwell=700');
   await page.mouse.move(700, 400);
   const until = Date.now() + 90000;
@@ -563,6 +585,56 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   }
   const quick = await page.evaluate(() => window.__session.quickCheck);
   check(!sawFull && !!quick && (await page.evaluate(() => window.__game?.phase)) === 'piece', `повторный запуск: короткая проверка (${quick?.errs?.map(Math.round)} px) и сразу игра, за ${Math.round((Date.now() - t0) / 1000)} с`);
+  check(errors.length === 0, `нет ошибок на странице ${errors.join('; ')}`);
+  await page.close();
+}
+
+// 4а. Слежение (по умолчанию): без точек — глазами обвести кнопки по свету, выбрать цвет, играть
+{
+  const page = await browser.newPage({ viewport: { width: 1414, height: 787 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.addInitScript(() => localStorage.clear());
+  await page.goto(base + '?synthetic=1');
+  await page.mouse.move(700, 400);
+  const until = Date.now() + 200000;
+  const tStart = Date.now();
+  let sawDots = false;
+  while (Date.now() < until) {
+    if (await page.locator('.calib-dot:visible').count() && !(await page.locator('.follow-trial').count())) {
+      const t = await page.locator('.calib-note').innerText().catch(() => '');
+      if (/точк/i.test(t)) sawDots = true;
+    }
+    const b = (await page.locator('.follow-trial .pdot').count()) ? await page.locator('.follow-trial .pdot').boundingBox({ timeout: 200 }).catch(() => null) : null;
+    if (b) await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    else if (await page.locator('.halves').count()) break;
+    else await page.mouse.move(700, 400 + Math.random());
+    await page.waitForTimeout(25);
+  }
+  console.log(`  настройка до выбора цвета: ${Math.round((Date.now() - tStart) / 1000)} с`);
+  const fit = await page.evaluate(() => window.__session.followFit);
+  check(!sawDots && !!fit?.ok, `карта взгляда построена по свету вокруг кнопок, без точек; ошибки по целям: ${fit?.errs?.join(', ')} px`);
+  const res = await page.evaluate(() => window.__session.followTrial);
+  const ids = Object.keys(res ?? {});
+  check(ids.length === 10 && ids.every((k) => res[k].own > 0.8), 'каждая цель узнаётся: ' + ids.map((k) => `${k} ${res[k].own.toFixed(2)}/${res[k].other.toFixed(2)}`).join(', '));
+  check(/Чем играете/.test(await page.locator('.summary').innerText()), 'после настройки — выбор «белыми или чёрными»');
+  await page.screenshot({ path: out + 'choose-color.png' });
+  await lookAt(page, '.half:not(.primary)', 3000);
+  await page.waitForFunction(() => window.__game?.player === 'b' && window.__game.game.history().length === 1, null, { timeout: 15000 }).catch(() => {});
+  check(await page.evaluate(() => window.__game?.player === 'b' && window.__game.game.history().length === 1), 'взгляд на «Чёрными»: партия за чёрных, белые сходили');
+  // в игре: проследить глазами за светом вокруг четверти доски — она выбирается
+  const t1 = Date.now();
+  const n0 = await page.evaluate(() => (window.__session.pursuit ?? []).length);
+  const sid = await page.evaluate(() => document.querySelector('.sector .pdot')?.parentElement?.id);
+  let picked = false;
+  while (Date.now() - t1 < 15000 && !picked && sid) {
+    const pk = await page.evaluate((n) => (window.__session.pursuit ?? []).slice(n).filter((x) => x.pick).map((x) => x.pick), n0);
+    if (pk.length) { picked = pk[0] === 'sector:' + sid.slice(7); if (!picked) console.log('  выбралось', pk[0], 'вместо', sid); break; }
+    const b = await page.locator(`#${sid} .pdot`).boundingBox().catch(() => null);
+    if (b) await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.waitForTimeout(25);
+  }
+  check(picked, `в игре слежение за светом вокруг четверти выбирает её (${Math.round((Date.now() - t1) / 1000)} с)`);
   check(errors.length === 0, `нет ошибок на странице ${errors.join('; ')}`);
   await page.close();
 }

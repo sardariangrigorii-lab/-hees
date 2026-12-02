@@ -222,13 +222,15 @@ export class TileFlow {
 
   /** «Пауза» и «Назад» — полосками вдоль верхнего и нижнего края экрана (режим слежения). */
   edges = false;
-  edgeTargets(): { pause: boolean; back: boolean } {
-    if (!this.edges || !this.big) return { pause: false, back: false };
+  /** Команды светом вдоль краёв экрана: «Ещё» — верх, «Пауза» — левый край, «Назад» — низ. */
+  edgeTargets(): { pause: boolean; back: boolean; more: boolean; confirm: boolean } {
+    if (!this.edges || !this.big) return { pause: false, back: false, more: false, confirm: false };
     const ph = this.ctl.phase;
     const pause = ph === 'piece' || ph === 'confirm' || ph === 'promo' || (ph === 'bot' && this.botFailed);
     let back = ph === 'confirm' || ph === 'promo';
     if (ph === 'piece' && this.step !== 'type') back = !(this.skipped.type && (this.step === 'piece' || this.skipped.piece)) || this.destSector !== null;
-    return { pause, back };
+    const more = ph === 'piece' && this.pages() > 1;
+    return { pause, back, more, confirm: ph === 'confirm' };
   }
 
   /** Насколько хорош ход по мнению бота: 0 — лучший; ходы не из списка — в конце. */
@@ -410,6 +412,9 @@ export class TileFlow {
   /** Сколько вариантов на одной странице крупного режима и нужна ли кнопка «Ещё». */
   private bigPaging(n: number, reserved: number): { per: number; paged: boolean } {
     if (this.ctl.phase === 'confirm') return { per: Math.max(1, n), paged: false }; // широкая «Подтвердить» и две кнопки под ней
+    // слежение: строго 2 варианта на экране (лучшие первыми), остальные — по «Ещё»
+    // «Ещё» — не плитка, а свет вдоль верхнего края экрана
+    if (this.edges && this.ctl.phase === 'piece') return { per: 2, paged: false };
     const cap = (this.perPage === 1 ? 2 : 4) - reserved; // мест под варианты при одной странице
     if (n <= cap) return { per: Math.max(1, cap), paged: false };
     return { per: Math.max(1, cap - 1), paged: true }; // одно место занимает «Ещё»
@@ -432,7 +437,8 @@ export class TileFlow {
     if (ph === 'confirm') {
       const { selected, dest } = this.ctl;
       return {
-        items: [{ id: 'confirm', label: 'Подтвердить', sub: `${selected}–${dest}`, squares: [selected!, dest!], arrow: { from: selected!, to: dest! }, primary: true, wide: true }],
+        // при слежении «Подтвердить» — свет вдоль правого края экрана, в середине только доска со стрелкой
+        items: this.edges ? [] : [{ id: 'confirm', label: 'Подтвердить', sub: `${selected}–${dest}`, squares: [selected!, dest!], arrow: { from: selected!, to: dest! }, primary: true, wide: true }],
         reserved: this.edges ? [] : [{ ...back, sub: 'другой ход' }, pause],
       };
     }

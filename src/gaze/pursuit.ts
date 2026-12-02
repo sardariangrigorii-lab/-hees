@@ -10,7 +10,7 @@ export interface PursuitTarget {
   cy: number;
   r: number;
   /** путь: круг радиуса r или рамка цели (полуширина hw, полувысота hh) */
-  shape?: 'circle' | 'rect' | 'hline';
+  shape?: 'circle' | 'rect' | 'hline' | 'vline';
   /** строгая цель (полоска у края экрана): порог выше и держать дольше, чтобы не сработала случайно */
   strict?: boolean;
   /** свой период (полоски у края ходят в другом темпе, чтобы не совпадать с плитками) */
@@ -90,6 +90,11 @@ export function pathPoint(tg: PursuitTarget, a: number): { x: number; y: number 
     // туда и обратно вдоль края экрана
     const u = ((u0 % 1) + 1) % 1;
     return { x: tg.cx + (tg.hw ?? tg.r) * (u < 0.5 ? 4 * u - 1 : 3 - 4 * u), y: tg.cy };
+  }
+  if (tg.shape === 'vline') {
+    // сверху вниз и обратно вдоль бокового края экрана
+    const u = ((u0 % 1) + 1) % 1;
+    return { x: tg.cx, y: tg.cy + (tg.hh ?? tg.r) * (u < 0.5 ? 4 * u - 1 : 3 - 4 * u) };
   }
   if (tg.shape !== 'rect') {
     const b = 2 * Math.PI * u0;
@@ -244,8 +249,6 @@ export class PursuitSelector {
     };
     const sx = std(gx), sy = std(gy);
     const still = Math.hypot(sx, sy) < this.opts.minStdPx;
-    // для полоски вдоль края взгляд должен ходить по горизонтали, а не по кругу
-    const flat = sy < this.opts.edgeFlat * sx;
     this.scores.clear();
     for (const tg of this.targets) {
       let best = -1;
@@ -259,16 +262,34 @@ export class PursuitSelector {
         // по оси, где путь длиннее, движение заметнее — её корреляция весит больше;
         // обе оси должны совпадать заметно: иначе движение вдоль края экрана путается с рамкой плитки
         const rx = pearson(gx, dx);
-        if (tg.shape === 'hline') {
-          // взгляд идёт по горизонтали в ту же сторону и примерно с той же скоростью, что свет
+        if (tg.shape === 'hline' || tg.shape === 'vline') {
+          // для вертикального края — то же самое, только оси меняются местами
+          const v = tg.shape === 'vline';
+          const ga = v ? gy : gx, da = v ? dy : dx;
+          const ra = v ? pearson(gy, dy) : rx;
+          const flat = v ? sx < this.opts.edgeFlat * sy : sy < this.opts.edgeFlat * sx;
+          // взгляд идёт вдоль края в ту же сторону и примерно с той же скоростью, что свет
           let cov = 0, vd = 0;
-          const mg = gx.reduce((a, v) => a + v, 0) / gx.length, md = dx.reduce((a, v) => a + v, 0) / dx.length;
-          for (let i = 0; i < gx.length; i++) {
-            cov += (gx[i] - mg) * (dx[i] - md);
-            vd += (dx[i] - md) ** 2;
+          const mg = ga.reduce((q, w) => q + w, 0) / ga.length, md = da.reduce((q, w) => q + w, 0) / da.length;
+          for (let i = 0; i < ga.length; i++) {
+            cov += (ga[i] - mg) * (da[i] - md);
+            vd += (da[i] - md) ** 2;
           }
           const k = vd > 0 ? cov / vd : 0;
-          best = Math.max(best, flat && k > 0.25 && k < 4 ? rx : Math.min(rx, 0.2));
+          // и идёт без остановок: в каждой трети окна взгляд сдвинулся туда же, куда свет
+          // (у рамки плитки треть окна приходится на боковую сторону, там по этой оси стоп)
+          // окно делится на 6 частей: в каждой взгляд должен сдвинуться туда же, куда свет.
+          // У рамки плитки есть боковая сторона (по этой оси стоп) — там проверка не проходит.
+          // Части, где свет у края экрана развернулся и почти стоит, не проверяются: взгляд там отстаёт.
+          const NSEG = 6, nseg = Math.floor(ga.length / NSEG);
+          const seg: [number, number][] = [];
+          for (let q = 0; q < NSEG; q++) {
+            const a0 = q * nseg, a1 = q === NSEG - 1 ? ga.length - 1 : (q + 1) * nseg;
+            seg.push([da[a1] - da[a0], ga[a1] - ga[a0]]);
+          }
+          const maxd = Math.max(...seg.map(([dd]) => Math.abs(dd)));
+          const steady = nseg >= 2 && seg.every(([dd, dg]) => Math.abs(dd) <= Math.max(1, 0.4 * maxd) || (Math.sign(dg) === Math.sign(dd) && Math.abs(dg) > 0.3 * Math.abs(dd)));
+          best = Math.max(best, flat && steady && k > 0.4 && k < 1.6 ? ra : Math.min(ra, 0.2));
           continue;
         }
         const ry = pearson(gy, dy);
@@ -277,6 +298,12 @@ export class PursuitSelector {
         // круг: взгляд должен ходить и по горизонтали, и по вертикали (не путать с полосой у края)
         const round = (tg.shape ?? 'circle') === 'circle' ? Math.min(sx, sy) / Math.max(1, Math.max(sx, sy)) : 1;
         if (round < 0.4) {
+          best = Math.max(best, Math.min(sc, 0.3));
+          continue;
+        }
+        // рамка: взгляд должен заметно ходить по обеим осям (не меньше трети размаха света),
+        // иначе дрожание взгляда при слежении за краем экрана случайно совпадает с рамкой
+        if (tg.shape === 'rect' && (sx < 0.3 * std(dx) || sy < 0.3 * std(dy))) {
           best = Math.max(best, Math.min(sc, 0.3));
           continue;
         }

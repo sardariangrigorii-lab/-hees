@@ -222,6 +222,8 @@ export class TileFlow {
 
   /** «Пауза» и «Назад» — полосками вдоль верхнего и нижнего края экрана (режим слежения). */
   edges = false;
+  /** слежение: строго 2 варианта на экране, остальные — плиткой «Ещё» */
+  twoPer = false;
   /** Команды светом вдоль краёв экрана: «Ещё» — верх, «Пауза» — левый край, «Назад» — низ. */
   edgeTargets(): { pause: boolean; back: boolean; more: boolean; confirm: boolean } {
     if (!this.edges || !this.big) return { pause: false, back: false, more: false, confirm: false };
@@ -414,7 +416,7 @@ export class TileFlow {
     if (this.ctl.phase === 'confirm') return { per: Math.max(1, n), paged: false }; // широкая «Подтвердить» и две кнопки под ней
     // слежение: строго 2 варианта на экране (лучшие первыми), остальные — по «Ещё»
     // «Ещё» — не плитка, а свет вдоль верхнего края экрана
-    if (this.edges && this.ctl.phase === 'piece') return { per: 2, paged: false };
+    if (this.twoPer && this.ctl.phase === 'piece') return { per: 2, paged: n > 2 };
     const cap = (this.perPage === 1 ? 2 : 4) - reserved; // мест под варианты при одной странице
     if (n <= cap) return { per: Math.max(1, cap), paged: false };
     return { per: Math.max(1, cap - 1), paged: true }; // одно место занимает «Ещё»

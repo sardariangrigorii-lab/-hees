@@ -301,6 +301,7 @@ async function showSetup() {
   s.insertBefore(diag, hint);
 
   let okSince: number | null = null;
+  let lastOkFrame = 0;
   let started = false;
   const start = () => {
     if (started) return;
@@ -334,6 +335,7 @@ async function showSetup() {
   handler = (f) => {
     diag.textContent = `Кадров в секунду: ${fps().toFixed(0)} · камера ${tracker.video.videoWidth}×${tracker.video.videoHeight}`;
     if (f.status === 'ok') {
+      lastOkFrame = f.t;
       okSince ??= f.t;
       const left = Math.ceil((3000 - (f.t - okSince)) / 1000);
       prev.classList.add('ok');
@@ -343,6 +345,8 @@ async function showSetup() {
         p.classList.add('digits');
       } else p.textContent = left > 0 ? `Глаза видно. ${storage.get(CALIB_KEY) ? 'Короткая проверка' : 'Калибровка'} начнётся через ${left}…` : 'Начинаем.';
       if (f.t - okSince >= 3000) start();
+    } else if (follow && okSince !== null && f.t - lastOkFrame < 1500) {
+      // моргание во время отсчёта — отсчёт не начинается заново
     } else {
       okSince = null;
       prev.classList.remove('ok');
@@ -425,8 +429,8 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false): Pr
   dot.style.display = 'none';
   const layer = el('div', 'follow-trial');
   app.append(layer);
-  const EDGE = 48;
-  const G = tilesGeometry(innerWidth - 2 * EDGE, innerHeight - 2 * EDGE, profile.side, 0.55);
+  const EDGE = 0;
+  const G = tilesGeometry(innerWidth, innerHeight, profile.side, 0.55);
   G.boardX += EDGE;
   G.sideX += EDGE;
   const box = (cls: string, x: number, y: number, w: number, h: number) => {
@@ -436,32 +440,20 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false): Pr
     return e;
   };
   const items: { id: string; e: HTMLElement; edge: boolean; label: string }[] = [];
-  const top = box('edge edge-top', 0, 0, innerWidth, 40);
-  top.append(el('div', 'edge-label', 'Ещё'));
-  items.push({ id: 'more', e: top, edge: true, label: 'вдоль верхнего края экрана' });
-  const left = box('edge edge-left', 0, 44, 40, innerHeight - 88);
-  left.append(el('div', 'edge-label', 'Пауза'));
-  items.push({ id: 'pause', e: left, edge: true, label: 'вдоль левого края экрана, сверху вниз' });
-  const bottom = box('edge edge-bottom', 0, innerHeight - 40, innerWidth, 40);
-  bottom.append(el('div', 'edge-label', 'Назад'));
-  items.push({ id: 'back', e: bottom, edge: true, label: 'вдоль нижнего края экрана' });
-  const right = box('edge edge-right', innerWidth - 40, 44, 40, innerHeight - 88);
-  right.append(el('div', 'edge-label', 'Подтвердить'));
-  items.push({ id: 'confirm', e: right, edge: true, label: 'вдоль правого края экрана, сверху вниз' });
   const S = G.S, bx = G.boardX, by = G.boardY + EDGE;
   for (const q of [2, 3, 0, 1]) items.push({ id: `sector:${q}`, e: box('sector trial', bx + (q % 2) * (S / 2), by + (q >= 2 ? S / 2 : 0), S / 2, S / 2), edge: false, label: 'по рамке четверти доски' });
-  // две плитки, как в игре: на экране всегда строго 2 варианта
-  const gw = G.sideW, gh = (G.sideH - 160) / 2, gx0 = G.sideX, gy0 = G.sideY + EDGE + 140;
-  for (let k = 0; k < 2; k++) items.push({ id: `tile:${k}`, e: box('tile trial', gx0, gy0 + k * (gh + 16), gw, gh), edge: false, label: k ? 'по рамке нижней плитки' : 'по рамке верхней плитки' });
+  // плитки, как в игре: 2 × 2 (два варианта, «Ещё», «Назад» / «Подтвердить»)
+  const gw = (G.sideW - 16) / 2, gh = (G.sideH - 160) / 2, gx0 = G.sideX, gy0 = G.sideY + EDGE + 140;
+  for (let k = 0; k < 4; k++) items.push({ id: `tile:${k}`, e: box('tile trial', gx0 + (k % 2) * (gw + 16), gy0 + Math.floor(k / 2) * (gh + 16), gw, gh), edge: false, label: 'по рамке плитки' });
   const msg = box('follow-note', G.sideX, G.sideY + EDGE, G.sideW, 120);
   // фазы — как в игре: четверти доски вместе, плитки вместе (на одном экране не больше 4 рамок)
-  const ph = [...phases(4), ...phases(2)];
+  const ph = [...phases(4), ...phases(4)];
   const targets = items.map((it, i) => {
     const r = it.e.getBoundingClientRect();
     const c = { id: it.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0 };
     if (it.id === 'pause' || it.id === 'confirm') return { ...c, shape: 'vline' as const, hw: 0, hh: r.height / 2 - 70, dir: 1, phase: it.id === 'pause' ? Math.PI / 2 : (3 * Math.PI) / 2, strict: true, periodMs: (4 * (r.height / 2 - 70) * 1000) / EDGE_SPEED };
     if (it.edge) return { ...c, shape: 'hline' as const, hw: r.width / 2 - 150, hh: 0, dir: 1, phase: it.id === 'back' ? Math.PI : 0, strict: true, periodMs: (4 * (r.width / 2 - 150) * 1000) / EDGE_SPEED };
-    return { ...c, shape: 'rect' as const, ...framePath(r, it.id.startsWith('sector') ? 16 : 9), dir: i % 2 ? -1 : 1, phase: ph[i - 4] };
+    return { ...c, shape: 'rect' as const, ...framePath(r, it.id.startsWith('sector') ? 16 : 9), dir: i % 2 ? -1 : 1, phase: ph[i] };
   });
   // свет каждой цели записывается целиком: сначала по этим кадрам строится карта взгляда,
   // потом по ней же считается, узнаёт ли игра каждую цель среди остальных
@@ -1335,7 +1327,9 @@ function syncBig(flow: TileFlow, ctl: GameController) {
   const pursuit = profile.select === 'pursuit';
   flow.perPage = pursuit && profile.size === 6 ? 4 : profile.size;
   const big = profile.size !== 6 || pursuit;
-  flow.edges = pursuit;
+  // команды — обычные плитки со светом по рамке (свет вдоль краёв экрана живым взглядом не срабатывал)
+  flow.edges = false;
+  flow.twoPer = pursuit;
   if (flow.big === big) return;
   flow.big = big;
   if (ctl.phase === 'piece') flow.restart();
@@ -1372,7 +1366,7 @@ function showTilesGame() {
   const layoutKey = `${flow.big}|${flow.big && flow.pickingSector}|${ctl.player}`;
   const flip = ctl.player === 'b';
   // при слежении команды — свет вдоль краёв экрана: «Ещё» сверху, «Пауза» слева, «Подтвердить» справа, «Назад» снизу
-  const EDGE = profile.select === 'pursuit' ? 48 : 0;
+  const EDGE = 0; // полос вдоль краёв экрана больше нет
   const G = tilesGeometry(innerWidth - 2 * EDGE, innerHeight - 2 * EDGE, profile.side, !flow.big ? 0.44 : flow.pickingSector ? 0.55 : 0.34);
   G.boardY += EDGE;
   G.sideY += EDGE;
@@ -1752,7 +1746,7 @@ function showTilesGame() {
     purEls = [];
     pur.reset();
     for (const e of [edgeTop, edgeLeft, edgeRight, edgeBottom]) e.querySelector('.pdot')?.remove();
-    flow.edges = pursuitOn;
+    flow.edges = false;
     if (pursuitOn) {
       const ids = [...map.keys()];
       const ph = phases(ids.length);

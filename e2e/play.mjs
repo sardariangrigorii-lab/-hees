@@ -54,7 +54,7 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   await lookAt(page, '#btn-change', 1100);
   check((await phase(page)) === 'dest', '«Изменить» возвращает к выбору клетки');
   await lookAt(page, '#sq-c3', 1100);
-  await lookAt(page, '#btn-confirm', 1100);
+  await lookAt(page, '#btn-confirm', 1700);
   check((await page.evaluate(() => window.__game.game.get('c3')?.type)) === 'n', 'после «Подтвердить» конь на c3');
   await page.waitForFunction(() => window.__game.game.history().length === 2, null, { timeout: 15000 });
   check(true, `бот ответил: ${await page.evaluate(() => window.__game.game.history()[1])}`);
@@ -130,8 +130,8 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   await lookAt(page, '#tile-back', 3000);
   check((await phase(page)) === 'piece' && (await page.isVisible('#tile-move-c3')), '«Назад» возвращает к ходам коня');
   await lookAt(page, '#tile-move-c3', 3000);
-  await lookAt(page, '#tile-confirm', 3000);
-  check((await page.evaluate(() => window.__game.game.get('c3')?.type)) === 'n', 'конь на c3 после «Подтвердить»');
+  await lookAt(page, '#tile-confirm', 4500);
+  check((await page.evaluate(() => window.__game.game.get('c3')?.type)) === 'n', `конь на c3 после «Подтвердить» (${await page.evaluate(() => window.__game.phase + ' ' + window.__game.game.history().join(' ') + ' ' + window.__flow.step + ' ' + [...document.querySelectorAll('.tile')].map((e) => e.id).join(','))})`);
   await page.waitForFunction(() => window.__game.game.history().length === 2, null, { timeout: 15000 });
   await page.waitForTimeout(300);
   check(await page.isVisible('#tile-type-p'), `бот ответил ${await page.evaluate(() => window.__game.game.history()[1])}, снова выбор фигуры`);
@@ -154,6 +154,8 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   await page.waitForTimeout(2500);
   check(await page.evaluate(() => window.__flow.step === 'type'), 'взгляд на доске ничего не выбирает («думаю»)');
   check(await page.locator('.viewport.thinking').count() === 1, 'на доске видна надпись «Думаете»');
+  check(await page.isVisible('#tile-all'), 'после взгляда на доску справа фигуры рядом и «Все фигуры»');
+  await page.click('#tile-all');
   for (const id of ['#tile-type-n', '#tile-piece-g1', '#tile-move-f3', '#tile-confirm']) {
     await page.mouse.move(300, 400, { steps: 3 });
     await page.waitForTimeout(450);
@@ -282,6 +284,29 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   await b2.close();
 }
 
+// 2и. Идея Олены: задержать взгляд на части доски — справа фигуры рядом с этим местом
+{
+  const page = await browser.newPage({ viewport: { width: 1440, height: 820 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.addInitScript(() => localStorage.clear());
+  await page.goto(base + '?mouse=1&dwell=600');
+  await page.waitForSelector('#tile-type-n');
+  await lookAt(page, '#sq-g2', 2500);
+  check(await page.isVisible('#tile-piece-g1') && (await page.locator('.tiles-grid .tile').count()) === 4, 'взгляд около g2 — справа 4 фигуры рядом, среди них конь g1');
+  check((await page.locator('.sq.near').count()) === 4, 'эти фигуры отмечены на доске');
+  await page.screenshot({ path: out + 'near.png' });
+  await lookAt(page, '#tile-piece-g1', 2900);
+  check(await page.isVisible('#tile-move-f3'), 'выбран конь g1 — его ходы');
+  await page.mouse.move(300, 400, { steps: 3 });
+  await page.waitForTimeout(450);
+  await lookAt(page, '#tile-move-f3', 2900);
+  await lookAt(page, '#tile-confirm', 2900);
+  check(await page.evaluate(() => window.__game.game.get('f3')?.type === 'n'), 'ход Кf3 подтверждён');
+  check(errors.length === 0, `нет ошибок на странице ${errors.join('; ')}`);
+  await page.close();
+}
+
 // 3. Настоящий конвейер камеры: модель загружается, кадры обрабатываются (на поддельной камере лица нет)
 {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -314,8 +339,8 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   while (Date.now() < until) {
     const d = page.locator('.calib-dot');
     if (await d.count()) {
-      const b = await d.boundingBox();
-      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+      const b = await d.boundingBox().catch(() => null);
+      if (b) await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
     } else if (await page.locator('.halves').count()) break;
     else await page.mouse.move(700, 400 + Math.random());
     await page.waitForTimeout(100);
@@ -334,8 +359,8 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   while (Date.now() - t0 < 60000) {
     const d = page.locator('.calib-dot');
     if (await d.count()) {
-      const b = await d.boundingBox();
-      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+      const b = await d.boundingBox().catch(() => null);
+      if (b) await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
     } else if (await page.locator('.halves').count()) { sawFull = true; break; }
     else await page.mouse.move(700, 400 + Math.random());
     if (await page.evaluate(() => !!window.__game)) break;

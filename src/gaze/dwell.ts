@@ -12,6 +12,8 @@ export interface Rect {
 export interface Target {
   id: string;
   rect: Rect;
+  /** во сколько раз дольше держать взгляд на этой цели (например, «Подтвердить» — 1,5) */
+  scale?: number;
 }
 
 export interface DwellOptions {
@@ -143,8 +145,12 @@ export class DwellSelector {
   }
 
   /** Прогресс цели 0..1 для отрисовки кольца. */
+  private need(id: string): number {
+    return this.opts.dwellMs * (this.targets.find((t) => t.id === id)?.scale ?? 1);
+  }
+
   progress(id: string): number {
-    return Math.min(1, (this.acc.get(id) ?? 0) / this.opts.dwellMs);
+    return Math.min(1, (this.acc.get(id) ?? 0) / this.need(id));
   }
 
   get focused(): string | null {
@@ -253,7 +259,7 @@ export class DwellSelector {
       if (list.length > 60) list.shift();
       this.feats.set(id, list);
     }
-    if (v >= this.opts.dwellMs) {
+    if (v >= this.need(id)) {
       const t = this.targets.find((x) => x.id === id)!;
       const fire: DwellFire = { id, center: center(t.rect), features: this.feats.get(id) ?? [] };
       this.firePoint = { ...sp };

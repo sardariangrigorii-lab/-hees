@@ -10,7 +10,7 @@ import { Tracker } from './gaze/tracker';
 import { SyntheticTracker } from './gaze/synthetic';
 import { FILES, GameController } from './game/controller';
 import { reportText } from './report';
-import { NAME, TileFlow, type Tile } from './game/tiles';
+import { NAME, NEAR, TileFlow, type Tile } from './game/tiles';
 import { addGame, HINTS_LABEL, LEVEL_LABEL, loadHistory, loadProfile, removeLastGame, saveProfile, SIZE_LABEL, SPEEDS, summary, winStreak } from './profile';
 import { biggerSize, chooseTileSize, headCanMove, tileBox, tilesGeometry } from './game/layout';
 import { coachText, describeMove, grade, sanRu, threatsTo, threatText, type Grade } from './game/explain';
@@ -157,6 +157,8 @@ class GazeTargets {
   sel = new DwellSelector({ dwellMs: dwellMs(), snapPx: 120, refractoryMs: 600, graceMs: 400 });
   private els = new Map<string, HTMLElement>();
   private key = '';
+  /** цели, на которых держать взгляд дольше обычного */
+  scales = new Map<string, number>();
 
   /** Задать цели. Если набор не изменился, накопленное удержание сохраняется. */
   set(els: Map<string, HTMLElement>, force = false) {
@@ -175,7 +177,7 @@ class GazeTargets {
   step(s: GazeSample): DwellFire | null {
     const targets = [...this.els].map(([id, e]) => {
       const r = e.getBoundingClientRect();
-      return { id, rect: { x: r.left, y: r.top, w: r.width, h: r.height } };
+      return { id, rect: { x: r.left, y: r.top, w: r.width, h: r.height }, scale: this.scales.get(id) };
     });
     this.sel.setTargets(targets);
     const fire = this.sel.update(s.t, s.point, s.features);
@@ -995,12 +997,19 @@ function showTilesGame() {
   gt.sel.opts.rearm = true;
   gt.sel.opts.settleMs = 1000;
   gt.sel.opts.dwellMs = dwellMs();
+  // «Подтвердить» — самое долгое удержание: ход делается только по твёрдому решению
+  gt.scales.set('confirm', 1.5);
   // «думаю»: пока взгляд на доске, плитки ничего не выбирают
   const vr = viewport.getBoundingClientRect();
   gt.sel.setIdle([{ x: vr.left + 20, y: vr.top + 20, w: vr.width - 40, h: vr.height - 40 }]);
   let tileById = new Map<string, Tile>();
   let pending: { id: string; x: number; y: number; features: number[][] }[] = [];
   let lastFocus: string | null = null;
+  /** клетки вариантов, показанных по взгляду на доску, — отмечаются на доске */
+  let nearSquares = new Set<string>();
+  /** с какого момента игрок смотрит на доску и куда (в клетках) — для показа вариантов рядом */
+  let thinkSince: number | null = null;
+  let thinkPt: { x: number; y: number } | null = null;
   /** что сделали чёрные — словами и стрелкой, пока игрок не начал выбирать */
 
   function labels() {
@@ -1049,6 +1058,7 @@ function showTilesGame() {
       sq.classList.toggle('last', !!ctl.lastMove && (ctl.lastMove.from === name || ctl.lastMove.to === name));
       sq.classList.toggle('check', name === kingSq);
       sq.classList.toggle('threat', danger.has(name));
+      sq.classList.toggle('near', nearSquares.has(name));
     }
     const confirmArrow = ctl.phase === 'confirm' && ctl.selected && ctl.dest ? { from: ctl.selected, to: ctl.dest } : undefined;
     const untouched = ctl.phase === 'piece' && flow.step === 'type' && !flow.from;
@@ -1082,7 +1092,13 @@ function showTilesGame() {
     let step = '';
     const ph = ctl.phase;
     if (ph === 'piece') {
-      if (flow.step === 'type') step = 'Шаг 1. Какой фигурой ходить?';
+      if (flow.step === 'type' && flow.lookAt) {
+        step = 'Шаг 1. Фигуры рядом с местом, куда вы смотрели. Выберите одну справа.';
+        help = '«Все фигуры» — полный список. Посмотрите на другую часть доски — покажутся фигуры там. ' + help;
+      } else if (flow.step === 'type') {
+        step = 'Шаг 1. Какой фигурой ходить?';
+        help = 'Или задержите взгляд на части доски — справа появятся ваши фигуры рядом с этим местом. ' + help;
+      }
       else if (flow.step === 'piece') {
         const fem = flow.type === 'p' || flow.type === 'r';
         step = `Шаг 2. ${fem ? 'Какая' : 'Какой'} ${flow.type ? NAME[flow.type].toLowerCase() : ''}? ${fem ? 'Она' : 'Он'} подсветится на доске.`;
@@ -1092,7 +1108,7 @@ function showTilesGame() {
     } else if (ph === 'promo') step = 'Во что превратить пешку?';
     else if (ph === 'confirm') {
       step = `Шаг 4. Сделать ход ${ctl.selected}–${ctl.dest}?`;
-      help = 'Посмотрите на зелёную «Подтвердить». «Назад» — выбрать другую клетку.';
+      help = 'Посмотрите на зелёную «Подтвердить» и держите взгляд чуть дольше обычного. «Назад» — выбрать другую клетку.';
     } else if (ph === 'bot') {
       step = T.botFailed ? 'Чёрные не ответили — сбой программы.' : 'Чёрные думают…';
       help = T.botFailed ? 'Ваш ход сохранён. Посмотрите на «Повторить», и чёрные походят.' : 'Подождите несколько секунд.';
@@ -1150,6 +1166,8 @@ function showTilesGame() {
       map.set(t.id, e);
       tileById.set(t.id, t);
     }
+    thinkSince = null; // новый экран: взгляд на доску считается заново
+    nearSquares = new Set(flow.lookAt ? options.map((t) => t.arrow?.to ?? t.squares[0]).filter(Boolean) : []);
     grid.dataset.n = String(options.length);
     grid.dataset.size = String(profile.size);
     if (kbd) (document.getElementById(kbd) ?? side.querySelector<HTMLElement>('.tile'))?.focus();
@@ -1391,6 +1409,31 @@ function showTilesGame() {
   let peak = 0;
   let blinkStart: number | null = null;
   let blinkFocus: string | null = null;
+  // ---------- взгляд на доску выбирает, какие варианты показать справа ----------
+  function watchBoard(s: GazeSample, st: string) {
+    if (st !== 'thinking' || !s.point || ctl.phase !== 'piece' || (flow.step !== 'type' && flow.step !== 'move')) {
+      thinkSince = null;
+      thinkPt = null;
+      return;
+    }
+    const r = viewport.getBoundingClientRect();
+    const p = { x: ((s.point.x - r.left) / r.width) * 8, y: ((s.point.y - r.top) / r.height) * 8 };
+    if (thinkSince === null || !thinkPt) {
+      thinkSince = s.t;
+      thinkPt = p;
+      return;
+    }
+    // медленное сглаживание: место, куда игрок смотрит, а не дрожание точки
+    thinkPt = { x: thinkPt.x + (p.x - thinkPt.x) * 0.08, y: thinkPt.y + (p.y - thinkPt.y) * 0.08 };
+    if (s.t - thinkSince < 1000) return;
+    if (flow.step === 'move' && flow.from && ctl.legalDests(flow.from).length <= NEAR) return; // ходов и так мало
+    // варианты «замирают»: меняются, только если взгляд ушёл в другую часть доски (дальше полутора клеток)
+    if (flow.lookAt && Math.hypot(thinkPt.x - flow.lookAt.x, thinkPt.y - flow.lookAt.y) < 1.5) return;
+    const before = flow.tiles().options.map((t) => t.id).join('|');
+    flow.lookAt = { ...thinkPt };
+    flow.page = 0;
+    if (flow.tiles().options.map((t) => t.id).join('|') !== before) render();
+  }
   handler = (s) => {
     if (lastT !== null && ctl.phase !== 'paused' && ctl.phase !== 'over') play.activeMs += Math.min(500, s.t - lastT);
     lastT = s.t;
@@ -1398,6 +1441,7 @@ function showTilesGame() {
     const heldBefore = s.t - focusSince;
     const fire = gt.step(s);
     const st = gt.sel.state;
+    watchBoard(s, st);
     if (st !== lastState) {
       lastState = st;
       side.classList.toggle('resting', st === 'resting');
@@ -1506,6 +1550,7 @@ function showGame() {
   );
   (window as any).__game = ctl;
   const gt = new GazeTargets();
+  gt.scales.set('btn:confirm', 1.5);
   const btnEls = new Map<string, HTMLElement>();
   /** признаки подтверждённых взглядов до подтверждения хода */
   let pending: { kind: string; x: number; y: number; features: number[][] }[] = [];

@@ -210,3 +210,6 @@ button.tile:focus-visible, button.half:focus-visible, button.help:focus-visible 
 }
 
 textarea.report-text { display: block; width: min(90vw, 640px); height: 90px; margin: 8px auto 0; font: 12px/1.3 ui-monospace, monospace; }
+
+/* фигуры и ходы, показанные справа по взгляду на доску */
+.sq.near { outline: 3px dashed rgba(255, 207, 74, .85); outline-offset: -5px; }

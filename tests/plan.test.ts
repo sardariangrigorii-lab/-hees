@@ -223,3 +223,34 @@ describe('остальные замечания аудита', () => {
     expect(ids(flow)).toEqual(['retry-bot']);
   });
 });
+
+describe('идея Олены: варианты рядом с местом взгляда на доске', () => {
+  it('взгляд на королевский фланг — 4 фигуры рядом, затем ходы, «Назад» к ним же', () => {
+    const { ctl, flow } = make();
+    flow.lookAt = { x: 6.5, y: 7 }; // около g1
+    const near = ids(flow);
+    expect(near).toHaveLength(4);
+    expect(near).toContain('piece:g1');
+    expect(nav(flow)).toContain('all');
+    flow.activate('piece:g1');
+    expect(flow.step).toBe('move');
+    expect(ids(flow)).toEqual(['move:f3', 'move:h3']);
+    expect(nav(flow)).toContain('back');
+    flow.activate('back');
+    expect(flow.step).toBe('type');
+    expect(ids(flow)).toEqual(near);
+    flow.activate('all');
+    expect(ids(flow)).toEqual(['type:p', 'type:n']);
+    flow.activate('piece:g1'.replace('piece', 'type').replace(':g1', ':n'));
+    expect(ctl.phase).toBe('piece');
+  });
+
+  it('«Подтвердить» требует удержания в полтора раза дольше', () => {
+    const d = new DwellSelector({ dwellMs: 1000, snapPx: 40, refractoryMs: 0, graceMs: 400 });
+    d.setTargets([{ id: 'confirm', rect: { x: 0, y: 0, w: 300, h: 300 }, scale: 1.5 }]);
+    let t = 0;
+    let f = null;
+    for (; !f && t < 5000; t += 33) f = d.update(t, { x: 150, y: 150 });
+    expect(t).toBeGreaterThan(1450);
+  });
+});

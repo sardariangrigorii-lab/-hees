@@ -11,6 +11,8 @@ export const PLURAL: Record<string, string> = { k: 'Король', q: 'Ферз�
 const ACC: Record<string, string> = { k: 'короля', q: 'ферзя', r: 'ладью', b: 'слона', n: 'коня', p: 'пешку' };
 const ORDER = ['p', 'n', 'b', 'r', 'q', 'k'];
 export const PER_PAGE = 6;
+/** сколько ближайших к взгляду вариантов показывать */
+export const NEAR = 4;
 
 /** Подписи текущих настроек для плиток паузы. */
 export interface MenuLabels {
@@ -74,6 +76,14 @@ export class TileFlow {
   offerLevelUp = false;
   /** показывать ли совет звёздочкой */
   showStar = true;
+  /**
+   * Куда игрок смотрит на доске (в клетках: x от 0 слева, y от 0 сверху). Пока задано,
+   * на шаге 1 показываются до 4 своих фигур рядом с этим местом, на шаге выбора хода — до 4 ближайших ходов.
+   */
+  lookAt: { x: number; y: number } | null = null;
+  /** фигура выбрана из ближайших — «Назад» ведёт обратно к ним */
+  private fromNear = false;
+  private prevLook: { x: number; y: number } | null = null;
   /** бот не ответил — показать «Повторить» */
   botFailed = false;
   /** какие шаги были пропущены, потому что вариант был один — чтобы «Назад» вёл куда надо */
@@ -93,6 +103,8 @@ export class TileFlow {
 
   /** Начать выбор заново (после хода, новой партии и т. п.). */
   restart() {
+    this.lookAt = null;
+    this.fromNear = false;
     this.type = this.from = null;
     this.page = 0;
     this.step = 'type';
@@ -173,6 +185,20 @@ export class TileFlow {
     }
     if (ph !== 'piece') return [];
     const g = this.ctl.game;
+    if (this.step === 'type' && this.lookAt) {
+      // фигуры рядом с местом, куда смотрит игрок
+      return this.nearest(this.ctl.movablePieces(), NEAR).map((sq) => {
+        const t = g.get(sq as Square)!.type;
+        return {
+          id: `piece:${sq}`,
+          label: `${NAME[t]} ${sq}`,
+          sub: `${this.ctl.legalDests(sq).length} ход.`,
+          glyph: t,
+          squares: [sq, ...this.ctl.legalDests(sq)],
+          star: this.showStar && this.suggest?.from === sq,
+        };
+      });
+    }
     if (this.step === 'type') {
       return this.types().map((t) => {
         const ps = this.piecesOf(t);
@@ -192,9 +218,9 @@ export class TileFlow {
     }
     if (this.step === 'move' && this.from) {
       void g;
-      return this.ctl
-        .legalDests(this.from)
-        .sort(bySquare)
+      const dests = this.ctl.legalDests(this.from);
+      const list = this.lookAt && dests.length > NEAR ? this.nearest(dests, NEAR) : dests.sort(bySquare);
+      return list
         .map((to) => ({ ...this.moveTile(this.from!, to), star: this.showStar && this.suggest?.from === this.from && this.suggest?.to === to }));
     }
     return [];
@@ -233,6 +259,13 @@ export class TileFlow {
     return out;
   }
 
+  /** n клеток из списка, ближайших к месту взгляда на доске. */
+  private nearest(squares: string[], n: number): string[] {
+    const L = this.lookAt!;
+    const d = (sq: string) => Math.hypot(FILES.indexOf(sq[0]) + 0.5 - L.x, 8 - Number(sq[1]) + 0.5 - L.y);
+    return [...squares].sort((a, b) => d(a) - d(b)).slice(0, n).sort(bySquare);
+  }
+
   pages(): number {
     return Math.max(1, Math.ceil(this.options().length / this.perPage));
   }
@@ -263,10 +296,12 @@ export class TileFlow {
     const options = all.slice(this.page * this.perPage, this.page * this.perPage + this.perPage);
     const canBack =
       ph === 'promo' ||
-      (ph === 'piece' && ((this.step === 'piece' && !this.skipped.type) || (this.step === 'move' && !(this.skipped.type && this.skipped.piece))));
+      (ph === 'piece' &&
+        ((this.step === 'piece' && !this.skipped.type) || (this.step === 'move' && (this.fromNear || !(this.skipped.type && this.skipped.piece)))));
     // на паузе «Продолжить» всегда на месте, на какой бы странице настроек игрок ни был
     if (ph === 'paused' && this.menu === 'main') nav.push({ id: 'resume', label: 'Продолжить', squares: [], primary: true });
     if (canBack) nav.push({ id: 'back', label: 'Назад', squares: [] });
+    if (ph === 'piece' && this.step === 'type' && this.lookAt) nav.push({ id: 'all', label: 'Все фигуры', squares: [] });
     if (pages > 1) nav.push({ id: 'more', label: 'Ещё ▶', sub: `стр. ${this.page + 1} из ${pages}`, squares: [] });
     // пауза доступна на каждом шаге выбора хода, даже когда шаги пропущены (ходит только король)
     if (ph === 'piece' || ph === 'promo') nav.push({ id: 'pause', label: 'Пауза', sub: 'настройки', squares: [] });
@@ -313,10 +348,21 @@ export class TileFlow {
         this.autoAdvance();
         return { moved: false };
       case 'piece':
+        if (this.step === 'type') {
+          // выбор из ближайших к взгляду: вид фигуры понятен сам
+          this.type = this.ctl.game.get(val as Square)?.type ?? null;
+          this.fromNear = true;
+        }
         this.from = val;
         this.step = 'move';
         this.page = 0;
         this.skipped.piece = false;
+        this.prevLook = this.lookAt;
+        this.lookAt = null; // ходы — уже по новому взгляду на доску
+        return { moved: false };
+      case 'all':
+        this.lookAt = null;
+        this.page = 0;
         return { moved: false };
       case 'move':
         this.ctl.activate(`sq:${this.from}`);
@@ -368,6 +414,14 @@ export class TileFlow {
       // вернуться к выбору клетки для той же фигуры
       this.ctl.activate('btn:cancel');
       this.step = 'move';
+      return { moved: false };
+    }
+    if (this.step === 'move' && this.fromNear) {
+      // обратно к фигурам рядом с тем же местом доски
+      this.step = 'type';
+      this.type = this.from = null;
+      this.fromNear = false;
+      this.lookAt = this.prevLook;
       return { moved: false };
     }
     if (this.step === 'move') {

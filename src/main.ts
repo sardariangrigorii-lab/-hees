@@ -119,7 +119,7 @@ function dispatch(s: GazeSample) {
   handler?.(s);
 }
 
-const tracker = settings.mouse ? null : params.has('synthetic') ? (new SyntheticTracker() as unknown as Tracker) : new Tracker();
+const tracker = settings.mouse ? null : params.has('synthetic') ? (new SyntheticTracker(Number(params.get('snoise') ?? 0.004), params.has('blinks')) as unknown as Tracker) : new Tracker();
 if (tracker) {
   tracker.onFrame((f) => {
     let point: Point | null = null;
@@ -800,7 +800,8 @@ function loadCalibration(): boolean {
     const raw = storage.get(CALIB_KEY);
     if (!raw) return false;
     const d = JSON.parse(raw);
-    if (d.data?.mode !== inputMode()) return false;
+    // при слежении калибровка всегда «только глаза» — иначе сохранённая не подходила и точки шли каждый раз
+    if (d.data?.mode !== (profile.select === 'pursuit' ? 'eyes' : inputMode())) return false;
     const sx = innerWidth / d.screen.w, sy = innerHeight / d.screen.h;
     // окно сильно изменилось (другой экран) — старые точки не годятся
     if (Math.abs(sx - 1) > 0.25 || Math.abs(sy - 1) > 0.25) return false;

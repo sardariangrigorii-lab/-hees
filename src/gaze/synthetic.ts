@@ -8,7 +8,7 @@ export class SyntheticTracker {
   active = false;
   private cbs: ((f: TrackerFrame) => void)[] = [];
   private mouse: { x: number; y: number } | null = null;
-  constructor(private noise = 0.004) {}
+  constructor(private noise = 0.004, private blinks = false) {}
   onFrame(cb: (f: TrackerFrame) => void) {
     this.cbs.push(cb);
   }
@@ -20,6 +20,8 @@ export class SyntheticTracker {
     setInterval(() => {
       const t = performance.now();
       if (!this.mouse) return this.cbs.forEach((c) => c({ t, status: 'noface', features: null }));
+      // ?blinks=1: моргание 0,25 с каждые 3 с и редкие потерянные кадры, как у веб-камеры
+      if (this.blinks && (t % 3000 < 250 || Math.random() < 0.08)) return this.cbs.forEach((c) => c({ t, status: 'blink', features: null }));
       const n = () => (Math.random() - 0.5) * 2 * this.noise;
       const u = this.mouse.x / innerWidth - 0.5, v = this.mouse.y / innerHeight - 0.5;
       const ix = 0.12 * u + 0.02 * u * u + n(), iy = 0.05 * v + n();

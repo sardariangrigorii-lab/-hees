@@ -589,7 +589,7 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   await page.close();
 }
 
-// 4а. Слежение (по умолчанию): без точек — глазами обвести кнопки по свету, выбрать цвет, играть
+// 4а. Слежение (по умолчанию): точки, потом обвести кнопки по свету, выбрать цвет, играть
 {
   const page = await browser.newPage({ viewport: { width: 1414, height: 787 } });
   const errors = [];
@@ -602,8 +602,12 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   let sawDots = false, sawPicked = 0;
   while (Date.now() < until) {
     if (await page.locator('.calib-dot:visible').count() && !(await page.locator('.follow-trial').count())) {
-      const t = await page.locator('.calib-note').innerText().catch(() => '');
-      if (/точк/i.test(t)) sawDots = true;
+      // сначала карта взгляда по точкам
+      sawDots = true;
+      const d = await page.locator('.calib-dot').boundingBox({ timeout: 200 }).catch(() => null);
+      if (d) await page.mouse.move(d.x + d.width / 2, d.y + d.height / 2);
+      await page.waitForTimeout(60);
+      continue;
     }
     if (await page.locator('.follow-trial .picked').count()) sawPicked++;
     const b = (await page.locator('.follow-trial .pdot').count()) ? await page.locator('.follow-trial .pdot').boundingBox({ timeout: 200 }).catch(() => null) : null;
@@ -614,8 +618,7 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   }
   console.log(`  настройка до выбора цвета: ${Math.round((Date.now() - tStart) / 1000)} с`);
   check(sawPicked > 20, `при настройке цель зеленеет, когда игра видит слежение (${sawPicked})`);
-  const fit = await page.evaluate(() => window.__session.followFit);
-  check(!sawDots && !!fit?.ok, `карта взгляда построена по свету вокруг кнопок, без точек; ошибки по целям: ${fit?.errs?.join(', ')} px`);
+  check(sawDots && (await page.evaluate(() => !!localStorage.getItem('chess-gaze-calibration'))), 'карта взгляда по точкам построена и сохранена');
   const res = await page.evaluate(() => window.__session.followTrial);
   const ids = Object.keys(res ?? {});
   check(ids.length === 10 && ids.every((k) => res[k].own > 0.8), 'каждая цель узнаётся: ' + ids.map((k) => `${k} ${res[k].own.toFixed(2)}/${res[k].other.toFixed(2)}`).join(', '));

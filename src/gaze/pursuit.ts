@@ -301,9 +301,9 @@ export class PursuitSelector {
           best = Math.max(best, Math.min(sc, 0.3));
           continue;
         }
-        // рамка: взгляд должен заметно ходить по обеим осям (не меньше трети размаха света),
+        // рамка: взгляд должен заметно ходить по обеим осям (хотя бы восьмая часть размаха света),
         // иначе дрожание взгляда при слежении за краем экрана случайно совпадает с рамкой
-        if (tg.shape === 'rect' && (sx < 0.3 * std(dx) || sy < 0.3 * std(dy))) {
+        if (tg.shape === 'rect' && (sx < 0.12 * std(dx) || sy < 0.12 * std(dy))) {
           best = Math.max(best, Math.min(sc, 0.3));
           continue;
         }

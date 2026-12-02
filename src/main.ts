@@ -570,7 +570,7 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false): Pr
   const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, Math.round(v * 100) / 100));
   // порог — чуть ниже того, что получилось у игрока, но не ниже 0,6: случайные совпадения не проходят
   if (edges.length === 4 && Math.min(...edges) > 0.5) profile.edgeMin = clamp(Math.min(...edges) - 0.15, 0.6, 0.75);
-  if (tiles.length >= 4 && percentile(tiles, 0.5) > 0.5) profile.purMin = clamp(percentile(tiles, 0.5) - 0.12, 0.6, 0.85);
+  if (tiles.length >= 4 && percentile(tiles, 0.5) > 0.5) profile.purMin = clamp(percentile(tiles, 0.5) - 0.12, 0.6, 0.75);
   saveProf();
   return true;
 }
@@ -582,20 +582,41 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false): Pr
 async function runFollowSetup() {
   const { dot, note } = calibScreen();
   smoother.reset();
-  note.textContent = 'Сейчас по очереди засветится рамка вокруг кнопок. Просто ведите глазами за светом.';
+  calibrator.mode = 'eyes';
+  // карта взгляда — по точкам, как было, когда четверти выбирались хорошо:
+  // сохранённая с прошлого раза — проверка по 2 точкам, иначе 9 точек
+  let mapped = calibrator.ready;
+  if (mapped) {
+    note.textContent = 'Короткая проверка — посмотрите на 2 точки.';
+    await sleep(1500);
+    const recs = await recordPoints(QUICK_POINTS, dot, note);
+    const errs = pointErrors(recs);
+    sessionData.quickCheck = { errs };
+    if (errs.length < 2 || percentile(errs, 0.5) > tolerablePx()) mapped = false;
+    else {
+      calibrator.addTuning(recs, 1.5);
+      calibrator.setValidationErrors(errs);
+      saveCalibration();
+    }
+  }
+  if (!mapped) {
+    note.textContent = 'Смотрите на точку.';
+    await sleep(1200);
+    const calib = await recordPoints(CALIB_POINTS, dot, note);
+    try {
+      calibrator.setCalibration(calib);
+      calibrator.setValidationErrors(pointErrors(await recordPoints(QUICK_POINTS, dot, note)));
+      saveCalibration();
+    } catch {
+      return runCalibration(); // глаз почти не было видно — там подробная подсказка и повтор
+    }
+  }
+  smoother.reset();
+  // потом обвести глазами настоящие кнопки: игра подбирает пороги и показывает, что видит слежение
+  note.textContent = 'Теперь по очереди засветится рамка вокруг кнопок. Просто ведите глазами за светом.';
   await sleep(2500);
   note.textContent = '';
-  const ok = await followTrial(dot, note, true);
-  if (!ok) {
-    // глаз почти не было видно: ещё одна попытка, при второй неудаче — обычная калибровка точками
-    if (!sessionData.followRetry) {
-      sessionData.followRetry = true;
-      note.textContent = 'Глаза было плохо видно. Сядьте прямо перед камерой — попробуем ещё раз.';
-      await sleep(3000);
-      return runFollowSetup();
-    }
-    return runCalibration();
-  }
+  await followTrial(dot, note, false);
   smoother.reset();
   if (!profile.sizeManual) {
     profile.size = chooseTileSize(calibrator.errorP80(), tilesGeometry(innerWidth, innerHeight, profile.side));

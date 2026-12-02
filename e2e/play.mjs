@@ -35,6 +35,16 @@ async function lookAt(page, selector, ms) {
   await page.waitForTimeout(ms);
 }
 const phase = (page) => page.evaluate(() => window.__game.phase);
+// слежение: доска спокойная, пока не выбрана большая кнопка «Ходить» — следить за её светом, пока не включатся четверти
+async function arm(page, off = { x: 0, y: 0 }) {
+  await page.waitForSelector('#tile-go .pdot, .sector .pdot', { timeout: 25000 }).catch(() => {});
+  for (let k = 0; k < 600 && !(await page.locator('.sector .pdot').count()); k++) {
+    const b = await page.locator('#tile-go .pdot').boundingBox({ timeout: 200 }).catch(() => null);
+    if (b) await page.mouse.move(b.x + b.width / 2 + off.x, b.y + b.height / 2 + off.y);
+    await page.waitForTimeout(25);
+  }
+  await page.waitForTimeout(1300);
+}
 
 // 1. Ход конём b1–c3 прямым выбором, с одним изменением решения
 {
@@ -328,7 +338,7 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
     localStorage.clear();
     localStorage.setItem('chess-gaze-profile', JSON.stringify({ size: 4, sizeManual: true }));
   });
-  await page.goto(base + '?mouse=1&dwell=600');
+  await page.goto(base + '?mouse=1&dwell=600&select=dwell');
   await page.waitForSelector('#sector-3');
   const bigBoard = (await page.locator('.viewport').boundingBox()).width;
   check((await page.locator('.sector').count()) === 2 && (await page.isVisible('#tile-pause')) && (await page.locator('.tile').count()) === 1, 'шаг 1: две нижние четверти доски и «Пауза», без советов');
@@ -370,6 +380,9 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.addInitScript(() => localStorage.clear());
   await page.goto(base + '?mouse=1&noise=20');
+  await page.waitForSelector('#tile-go .pdot');
+  check(!(await page.locator('.sector').count()), 'пока думаете — доска спокойная, рядом большая «Ходить»');
+  await arm(page, { x: -140, y: -90 });
   await page.waitForSelector('#sector-3 .pdot');
   // следить за полоской цели со сдвигом (как сдвинутая калибровка); true — цель пропала (выбор сделан)
   // true — выбрана именно эта цель (по записи выборов), иначе false
@@ -410,7 +423,7 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
     const n = await page.locator('.tiles-grid .tile').count();
     const pages = await page.evaluate(() => window.__flow.pages());
     const np = await page.locator('.tiles-grid .tile[id^="tile-piece"]').count();
-    check(np <= 2, `на экране не больше 2 фигур (${np}, страниц ${pages}, всего плиток ${n})`);
+    check(np === 1, `на экране одна фигура (${np}, страниц ${pages}, всего плиток ${n})`);
     if (pages > 1) {
       check(await page.isVisible('#tile-more'), '«Ещё» — плитка со светом по рамке');
       const before = await page.evaluate(() => window.__flow.page);
@@ -423,6 +436,7 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   check(await follow('#tile-back'), 'слежение за «Назад» возвращает к четвертям');
   await settle();
   check((await st()).step === 'type', '«Назад» вернул к четвертям');
+  if (await page.locator('#tile-go').count()) await arm(page, { x: -140, y: -90 });
   check(await follow('#sector-3'), 'снова четверть');
   await settle();
   const first = () => page.evaluate(() => '#' + document.querySelector('.tiles-grid .tile').id);
@@ -616,7 +630,8 @@ const phase = (page) => page.evaluate(() => window.__game.phase);
   check(/^[321]$/.test(await page.locator('.countdown').innerText().catch(() => '')), 'отсчёт — только крупные цифры 3, 2, 1');
   await page.waitForFunction(() => window.__game?.player === 'b' && window.__game.game.history().length === 1, null, { timeout: 15000 }).catch(() => {});
   check(await page.evaluate(() => window.__game?.player === 'b' && window.__game.game.history().length === 1), 'взгляд на «Чёрными»: партия за чёрных, белые сходили');
-  // в игре: проследить глазами за светом вокруг четверти доски — она выбирается
+  // в игре: «Ходить», потом проследить глазами за светом вокруг четверти доски — она выбирается
+  await arm(page);
   const t1 = Date.now();
   const n0 = await page.evaluate(() => (window.__session.pursuit ?? []).length);
   const sid = await page.evaluate(() => document.querySelector('.sector .pdot')?.parentElement?.id);

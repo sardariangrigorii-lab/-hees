@@ -350,14 +350,19 @@ describe('вероятные ходы и «Вернуть ход» на виду
     expect(flow.from).toBe('g1');
     expect(ids(flow)).toContain('move:f3');
   });
-  it('при слежении на экране строго 2 фигуры, «Ещё» и «Назад» — плитки', () => {
+  it('при слежении: «Ходить» включает четверти, потом по одной фигуре, «Ещё» и «Назад» — плитки', () => {
     const { flow } = mk();
     flow.edges = false;
     flow.twoPer = true;
+    flow.gate = true;
     flow.restart();
+    expect(flow.awaitGo).toBe(true);
+    expect(ids(flow)).toContain('go');
+    flow.activate('go');
+    expect(flow.awaitGo).toBe(false);
     flow.activate('sector:3'); // правый нижний угол белых: 6–8 фигур
     const pieces = () => ids(flow).filter((x) => x.startsWith('piece:'));
-    expect(pieces().length).toBe(2);
+    expect(pieces().length).toBe(1);
     expect(ids(flow)).toContain('more');
     expect(ids(flow)).toContain('back');
     const first = pieces();

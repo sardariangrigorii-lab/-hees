@@ -1332,6 +1332,7 @@ function syncBig(flow: TileFlow, ctl: GameController) {
   // команды — обычные плитки со светом по рамке (свет вдоль краёв экрана живым взглядом не срабатывал)
   flow.edges = false;
   flow.twoPer = pursuit;
+  flow.gate = pursuit;
   if (flow.big === big) return;
   flow.big = big;
   if (ctl.phase === 'piece') flow.restart();
@@ -1661,6 +1662,10 @@ function showTilesGame() {
       if (ph === 'bot' && !T.botFailed) help = 'Подождите несколько секунд.';
       if (ph === 'piece' && flow.showingLikely) help = before + ' ' + help.split('. ')[0] + '.';
     }
+    if (flow.awaitGo) {
+      step = 'Ваш ход. Думайте сколько нужно.';
+      help = 'Когда будете готовы — следите за светом вокруг «Ходить», и на доске включатся четверти.';
+    }
     return { step, help };
   }
 
@@ -1723,7 +1728,7 @@ function showTilesGame() {
     }
     // крупный режим: четверти доски — большие цели прямо на доске
     viewport.querySelectorAll('.sector').forEach((e) => e.remove());
-    if (flow.big) {
+    if (flow.big && !flow.awaitGo) {
       const moving = flow.step === 'move';
       for (const { q, squares: sqs } of flow.sectors()) {
         const n = sqs.length;

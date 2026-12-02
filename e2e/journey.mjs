@@ -70,10 +70,17 @@ async function pickColor(side) {
   check(seen.join('') === '321' || seen.join('') === '21', `отсчёт перед партией: ${seen.join(' ')}`);
   await page.waitForFunction(() => !!window.__game, null, { timeout: 8000 }).catch(() => {});
 }
+async function arm() {
+  await page.waitForSelector('#tile-go .pdot, .sector .pdot', { timeout: 25000 }).catch(() => {});
+  if (!(await page.locator('#tile-go').count())) return;
+  check(!(await page.locator('.sector').count()), 'пока думаете — доска спокойная, только «Ходить»');
+  check((await followSel('#tile-go')) === 'go', '«Ходить» включает четверти');
+  await page.waitForTimeout(1300);
+}
 const st = () => page.evaluate(() => ({ ph: window.__game.phase, step: window.__flow.step, h: window.__game.game.history().length, player: window.__game.player }));
 async function makeMove(label) {
-  await page.waitForFunction(() => window.__game.phase === 'piece' && document.querySelector('.sector .pdot'), null, { timeout: 25000 });
-  await page.waitForTimeout(1300);
+  await page.waitForFunction(() => window.__game.phase === 'piece', null, { timeout: 25000 });
+  await arm();
   const sid = await page.evaluate(() => document.querySelector('.sector .pdot').parentElement.id);
   const p1 = await followSel('#' + sid);
   check(p1 === 'sector:' + sid.slice(7), `${label}: четверть ${sid} (${p1})`);
@@ -116,13 +123,13 @@ check(await page.evaluate(() => document.querySelector('.board .sq').id === 'sq-
 await page.screenshot({ path: out + 'j-game.png' });
 await makeMove('ход 1');
 // «Назад» на шаге фигур
-await page.waitForFunction(() => window.__game.phase === 'piece' && document.querySelector('.sector .pdot'), null, { timeout: 25000 });
-await page.waitForTimeout(1300);
+await page.waitForFunction(() => window.__game.phase === 'piece', null, { timeout: 25000 });
+await arm();
 const sid = await page.evaluate(() => document.querySelector('.sector .pdot').parentElement.id);
 await followSel('#' + sid);
 await page.waitForTimeout(1300);
 const pages = await page.evaluate(() => window.__flow.pages());
-check((await page.locator('.tiles-grid .tile[id^="tile-piece"], .tiles-grid .tile[id^="tile-move"]').count()) <= 2, `не больше 2 фигур на экране (страниц ${pages})`);
+check((await page.locator('.tiles-grid .tile[id^="tile-piece"], .tiles-grid .tile[id^="tile-move"]').count()) === 1, `по одной фигуре на экране (страниц ${pages})`);
 if (pages > 1) { const pg = await page.evaluate(() => window.__flow.page); check((await followSel('#tile-more')) === 'more', '«Ещё» листает'); await page.waitForTimeout(1300); check((await page.evaluate(() => window.__flow.page)) !== pg, 'показаны другие фигуры'); }
 check((await followSel('#tile-back')) === 'back', '«Назад» сработал');
 await page.waitForTimeout(1300);

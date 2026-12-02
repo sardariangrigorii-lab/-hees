@@ -122,6 +122,7 @@ export class TileFlow {
 
   /** Начать выбор заново (после хода, новой партии и т. п.). */
   restart() {
+    this.armed = false;
     this.lookAt = null;
     this.sector = null;
     this.destSector = null;
@@ -224,6 +225,12 @@ export class TileFlow {
   edges = false;
   /** слежение: строго 2 варианта на экране, остальные — плиткой «Ещё» */
   twoPer = false;
+  /** слежение: пока игрок думает, доска спокойная; четверти со светом включает большая кнопка «Ходить» */
+  gate = false;
+  armed = false;
+  get awaitGo(): boolean {
+    return this.gate && !this.armed && this.big && this.ctl.phase === 'piece' && this.step === 'type';
+  }
   /** Команды светом вдоль краёв экрана: «Ещё» — верх, «Пауза» — левый край, «Назад» — низ. */
   edgeTargets(): { pause: boolean; back: boolean; more: boolean; confirm: boolean } {
     if (!this.edges || !this.big) return { pause: false, back: false, more: false, confirm: false };
@@ -415,7 +422,8 @@ export class TileFlow {
     if (this.ctl.phase === 'confirm') return { per: Math.max(1, n), paged: false }; // широкая «Подтвердить» и две кнопки под ней
     // слежение: строго 2 варианта на экране (лучшие первыми), остальные — по «Ещё»
     // «Ещё» — не плитка, а свет вдоль верхнего края экрана
-    if (this.twoPer && this.ctl.phase === 'piece') return { per: 2, paged: n > 2 };
+    // слежение: по одной фигуре (или клетке) на экране — крупно; остальные — плиткой «Ещё»
+    if (this.twoPer && this.ctl.phase === 'piece') return { per: 1, paged: n > 1 };
     const cap = (this.perPage === 1 ? 2 : 4) - reserved; // мест под варианты при одной странице
     if (n <= cap) return { per: Math.max(1, cap), paged: false };
     return { per: Math.max(1, cap - 1), paged: true }; // одно место занимает «Ещё»
@@ -449,6 +457,10 @@ export class TileFlow {
     if (ph !== 'piece') return { items: [], reserved: [] };
     const undo: Tile = { id: 'undo', label: 'Вернуть ход', sub: 'свой и ответ соперника', squares: [] };
     const canUndo = this.ctl.game.history().length >= 2;
+    if (this.step === 'type' && this.awaitGo) {
+      // доска спокойная, пока игрок думает; одна большая кнопка включает выбор четверти
+      return { items: [{ id: 'go', label: 'Ходить', sub: 'когда будете готовы', squares: [], primary: true, wide: true }], reserved: [...(canUndo ? [undo] : []), pause] };
+    }
     if (this.step === 'type') {
       // на доске — четверти; справа — лучшие ходы одним выбором и «Вернуть ход»
       const reserved = [...(canUndo ? [undo] : []), ...(this.edges ? [] : [pause])];
@@ -530,6 +542,9 @@ export class TileFlow {
       case 'tune':
       case 'retry-bot':
         return { moved: false, action: kind };
+      case 'go':
+        this.armed = true;
+        return { moved: false };
       case 'undo':
         this.ctl.undo();
         this.menu = 'main';

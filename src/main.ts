@@ -1888,7 +1888,7 @@ function showTilesGame() {
         return { id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'hline' as const, hw: r.width / 2 - 150, hh: 0, dir: 1, phase: p.phase, strict: true, periodMs: (4 * (r.width / 2 - 150) * 1000) / EDGE_SPEED, rect: r, p };
       }
       // маленький медленный круг в центре цели: одинаковый размер и скорость во всех плитках
-      return { id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'rect' as const, ...framePath(r, p.el.classList.contains('sector') ? 16 : 9), ...(p.periodMs ? { periodMs: p.periodMs } : {}), dir: p.dir, phase: p.phase, rect: r, p };
+      return { id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'rect' as const, ...framePath(r, p.el.classList.contains('sector') ? 16 : 9), ...(p.periodMs ? { periodMs: p.periodMs } : {}), dir: p.dir, phase: p.phase, careful: p.id === 'back', rect: r, p };
     });
   }
   (window as any).__purTg = () => purTargets().map((tg) => { const d = pur.dot(tg, performance.now()); const b = tg.p.dot.getBoundingClientRect(); return [tg.id, Math.round(d.x), Math.round(d.y), Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2), tg.p.dot.isConnected]; });

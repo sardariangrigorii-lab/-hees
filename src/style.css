@@ -353,7 +353,13 @@ button.sector { font: inherit; color: inherit; padding: 0; margin: 0; cursor: po
 .head-arrow { font-size: clamp(64px, 9vw, 120px); line-height: 1; color: #c0392b; }
 .head-mini { position: fixed; left: 12px; bottom: 12px; width: 76px; height: 56px; border-radius: 10px; background: #eef1f4; border: 2px solid #1d8a4e; z-index: 40; pointer-events: none; }
 .head-mini.bad { border-color: #c0392b; }
+/* рамка с лицом — в правом верхнем углу подсказки, не на плитках и не на «Назад» */
+.tiles-status { position: relative; }
+.tiles-status .head-mini { position: absolute; left: auto; bottom: auto; right: 10px; top: 10px; width: 56px; height: 42px; }
+.tiles-status .head-mini .head-box { left: 14px; top: 7px; }
+.tiles-status .head-mini .head-dot { left: 20px; top: 13px; }
 .head-box { position: absolute; left: 24px; top: 14px; width: 28px; height: 28px; border: 2px dashed #8a929c; border-radius: 50%; }
 .head-dot { position: absolute; left: 30px; top: 20px; width: 16px; height: 16px; border-radius: 50%; background: #1d8a4e; transition: transform .15s; }
 .head-mini.bad .head-dot { background: #c0392b; }
 .room-warn { font-size: clamp(20px, 2.4vw, 28px); font-weight: 700; color: #9a2b1f; background: #fdecea; border-radius: 14px; padding: 12px 18px; }
+.tiles-status:has(> .head-mini:not([hidden])) { padding-right: 76px; }

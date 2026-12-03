@@ -13,6 +13,8 @@ export interface PursuitTarget {
   shape?: 'circle' | 'rect' | 'hline' | 'vline';
   /** строгая цель (полоска у края экрана): порог выше и держать дольше, чтобы не сработала случайно */
   strict?: boolean;
+  /** «Назад» и подобное: случайный выбор хуже промедления — порог выше и удержание вдвое дольше */
+  careful?: boolean;
   /** свой период (полоски у края ходят в другом темпе, чтобы не совпадать с плитками) */
   periodMs?: number;
   hw?: number;
@@ -193,7 +195,9 @@ export class PursuitSelector {
   }
 
   private holdFor(id: string): number {
-    return this.targets.find((x) => x.id === id)?.strict ? this.opts.edgeHoldMs : this.opts.holdMs;
+    const tg = this.targets.find((x) => x.id === id);
+    if (tg?.strict) return this.opts.edgeHoldMs;
+    return tg?.careful ? Math.max(1000, 2 * this.opts.holdMs) : this.opts.holdMs;
   }
   private lastOkT = 0;
 
@@ -334,7 +338,9 @@ export class PursuitSelector {
     const [top, second] = [ranked[0], ranked[1]];
     const topT = this.targets.find((x) => x.id === top[0]);
     const strict = !!topT?.strict;
-    const ok = !still && top[1] > (strict ? this.opts.edgeMin : this.opts.minScore) && top[1] - (second?.[1] ?? -1) > this.opts.margin;
+    // осторожная цель: порог выше обычного (не ниже 0,75), чтобы скользнувший по ней взгляд не выбирал её
+    const need = strict ? this.opts.edgeMin : topT?.careful ? Math.max(0.75, this.opts.minScore + 0.08) : this.opts.minScore;
+    const ok = !still && top[1] > need && top[1] - (second?.[1] ?? -1) > this.opts.margin;
     if (!ok) {
       // короткий провал (поворот света, моргание) не сбрасывает набранное удержание
       // у края отсчёт долгий (3 с): провал до 2,5 с его не сбрасывает, а только приостанавливает

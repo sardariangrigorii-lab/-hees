@@ -59,7 +59,16 @@ const storage = {
 };
 
 /** Запись партии: не получилось — заметное предупреждение, позиция на экране остаётся, игра идёт дальше. */
+// партию в этой же игре изменили в другой вкладке: здесь больше не записываем, чтобы не стереть ту партию
+let otherTab = false;
+addEventListener('storage', (e) => {
+  if (e.key !== SAVE_KEY || otherTab) return;
+  otherTab = true;
+  document.body.append(el('div', 'save-warn', 'Игра открыта в другой вкладке. Здесь ходы больше не сохраняются — закройте одну из вкладок.'));
+});
+
 function saveGame(pgn: string) {
+  if (otherTab) return;
   const ok = storage.set(SAVE_KEY, pgn);
   let w = document.querySelector<HTMLElement>('.save-warn');
   if (ok) { w?.remove(); return; }
@@ -153,6 +162,9 @@ if (tracker) {
   });
 }
 let cameraWanted = false;
+
+// зажатый Enter не проходит шаг за шагом до хода: одно нажатие — один выбор
+addEventListener('keydown', (e) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); } }, true);
 
 // камера пропала (занята другой программой, отключилась, браузер остановил поток):
 // крупное сообщение и повторное подключение каждые 3 с; после восстановления выбор начинается заново
@@ -724,12 +736,12 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false, qui
  * Начало для выбора слежением: короткая проверка лица (на экране настройки), потом обвести
  * глазами настоящие кнопки — по этому строится карта взгляда, — потом выбор цвета и игра.
  */
-async function runFollowSetup() {
+async function runFollowSetup(full = false) {
   const { dot, note } = calibScreen();
   smoother.reset();
   // карта взгляда — по точкам, как было, когда четверти выбирались хорошо:
   // сохранённая с прошлого раза — проверка по 2 точкам, иначе 9 точек (карта для головы не подходит)
-  let mapped = calibrator.ready && calibrator.mode === 'eyes';
+  let mapped = !full && calibrator.ready && calibrator.mode === 'eyes';
   calibrator.mode = 'eyes';
   if (mapped) {
     note.textContent = 'Короткая проверка — посмотрите на 2 точки.';
@@ -768,7 +780,34 @@ async function runFollowSetup() {
     profile.size = chooseTileSize(calibrator.errorP80(), tilesGeometry(innerWidth, innerHeight, profile.side));
     saveProf();
   }
+  // новая карта взгляда: пробный выбор тем же способом, что в игре (сохранённая уже проверена по 2 точкам)
+  if (!mapped && profile.select === 'pursuit' && !settings.mouse && !(await trialPick())) return trialFailed();
   chooseColor(true);
+}
+
+/** Пробный выбор: одна из двух половин, взгляд у неё и слежение за её светом. Не больше 25 с. */
+function trialPick(): Promise<boolean> {
+  const side: 'left' | 'right' = Math.random() < 0.5 ? 'left' : 'right';
+  const go: [string, string] = ['Сюда', 'следите за светом вокруг этой половины'];
+  const no: [string, string] = ['—', 'не сюда'];
+  return new Promise((resolve) => {
+    let fin = false;
+    const end = (ok: boolean) => { if (fin) return; fin = true; clearTimeout(timer); handler = null; resolve(ok); };
+    const timer = setTimeout(() => end(false), 25000);
+    pursuitHalves('<h2>Проверка: выберите половину «Сюда»</h2>', side === 'left' ? go : no, side === 'left' ? no : go, (p) => end(p === side), true);
+    document.querySelector('.halves')?.classList.add('trial-pick');
+    document.querySelectorAll('.half')[side === 'left' ? 0 : 1]?.classList.add('trial-target');
+    sessionData.trialPick = { side };
+  });
+}
+
+/** Пробный выбор не получился: короткая перенастройка по точкам или игра как есть. */
+function trialFailed() {
+  sessionData.trialPick = { ...(sessionData.trialPick as object), ok: false };
+  pursuitHalves('<h2>Выбор пока не получается</h2><p>Настроим ещё раз по точкам? Это около минуты.</p>', ['Настроить', 'ещё раз по точкам'], ['Играть так', 'попробовать в игре'], (p) => {
+    if (p === 'left') runFollowSetup(true);
+    else chooseColor(true);
+  });
 }
 
 /** Слежение не распознаётся: отдых минуту и повтор настройки (помощник может повторить сразу). */
@@ -828,7 +867,7 @@ function startScreen() {
 
 /** Выбор «белые или чёрные», потом новая партия с отсчётом 3, 2, 1. */
 /** Две половины экрана со светом по рамке; выбор слежением (или взглядом/мышью). Первые 2 с не засчитываются. */
-function pursuitHalves(title: string, left: [string, string], right: [string, string], onPick: (side: 'left' | 'right') => void) {
+function pursuitHalves(title: string, left: [string, string], right: [string, string], onPick: (side: 'left' | 'right') => void, near = false) {
   let done = false;
   const once = (side: 'left' | 'right') => { if (done) return; done = true; handler = null; onPick(side); };
   halvesScreen(title, left, right, once);
@@ -837,7 +876,8 @@ function pursuitHalves(title: string, left: [string, string], right: [string, st
   if (profile.select === 'pursuit') {
     // как везде в игре: свет медленно идёт по рамке половины, слежение выбирает её
     const halves = [...document.querySelectorAll<HTMLElement>('.half')];
-    const pur = new PursuitSelector({ periodMs: CIRCLE_MS, windowMs: 3000, minScore: profile.purMin, holdMs: Math.max(profile.purHold, 800) });
+    // near — пробный выбор: как «Подтвердить» в игре, взгляд должен быть у самой половины
+    const pur = new PursuitSelector({ periodMs: CIRCLE_MS, windowMs: 3000, minScore: profile.purMin, holdMs: Math.max(profile.purHold, 800), nearPx: near ? nearTolerance() : 0 });
     const dots = halves.map((e) => {
       const d = el('div', 'pdot');
       e.append(d);
@@ -851,7 +891,7 @@ function pursuitHalves(title: string, left: [string, string], right: [string, st
     const tgs = () =>
       halves.map((e, i) => {
         const r = e.getBoundingClientRect();
-        return { id: i ? 'right' : 'left', cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'rect' as const, ...framePath(r, 16), periodMs: period, dir: plan[i].dir, phase: plan[i].phase, rect: r };
+        return { id: i ? 'right' : 'left', cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'rect' as const, ...framePath(r, 16), periodMs: period, dir: plan[i].dir, phase: plan[i].phase, careful: near, near: { left: r.left, top: r.top, right: r.right, bottom: r.bottom }, rect: r };
       });
     const loop = () => {
       if (!halves[0].isConnected) return;
@@ -1334,12 +1374,12 @@ function halvesScreen(summaryHtml: string, left: [string, string], right: [strin
   const sum = el('div', 'summary');
   sum.innerHTML = summaryHtml;
   app.append(wrap, sum);
-  // кнопки данных для помощника — маленькие, в углу экрана, не поверх «Продолжить» и света;
-  // на узком экране их нет совсем
-  if (!settings.mouse) {
+  // кнопки данных для помощника — маленькие, в подписи сверху (не на пути света);
+  // на узком экране их нет совсем: там они закрывали «Продолжить». Пробный выбор — без них
+  if (!settings.mouse && !/Проверка/.test(summaryHtml)) {
     const row = el('div', 'helper-tools');
     row.append(sendButton(), ' ', downloadButton());
-    app.append(row);
+    sum.append(row);
   }
   const gt = new GazeTargets();
   gt.sel.opts.dwellMs = Math.max(dwellMs(), 1500);
@@ -1754,7 +1794,8 @@ function showTilesGame() {
       select: profile.select === 'pursuit' ? 'следить за точкой' : 'держать взгляд',
       color: (profile.color === 'w' ? 'белых' : 'чёрных') + (profile.color !== ctl.player ? ' (со следующей партии)' : ''),
     };
-    flow.showStar = false; // игра не советует ходы: игрок думает сам (лучшие ходы только тихо идут первыми)
+    // звёздочка-совет — только если игрок сам выбрал «★ совет» в подсказках; иначе думает сам
+    flow.showStar = profile.hints === 'star';
   }
   labels();
 
@@ -2518,6 +2559,11 @@ function showTilesGame() {
     if (pursuitOn && !(ctl.phase === 'paused' && flow.menu === 'break')) {
       const show = st === 'lost' && s.t - lastPointT >= 1500;
       if (banner.hidden === show) banner.hidden = !show;
+      // моргание включено: честно сказать, подтвердится ли ход, когда глаза откроются
+      if (show && profile.blink && ctl.phase === 'confirm' && blinkStart !== null) {
+        const dur = s.t - blinkStart;
+        banner.textContent = blinkNear && dur <= 2500 ? 'Глаза закрыты. Откройте их сейчас — и ход будет подтверждён.' : 'Глаз не видно — ход не подтверждается. Откройте глаза.';
+      }
     }
     const f = pursuitOn ? pur.focused : gt.sel.focused;
     if (f !== lastFocus) {

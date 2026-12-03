@@ -607,8 +607,10 @@ async function arm(page, off = { x: 0, y: 0 }) {
     }
     if (await page.locator('.follow-trial .picked').count()) sawPicked++;
     const b = (await page.locator('.follow-trial .pdot').count()) ? await page.locator('.follow-trial .pdot').boundingBox({ timeout: 200 }).catch(() => null) : null;
+    const tp = (await page.locator('.trial-pick').count()) ? await page.locator('.trial-target .pdot').boundingBox({ timeout: 200 }).catch(() => null) : null;
     if (b) await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
-    else if (await page.locator('.halves').count()) break;
+    else if (tp) await page.mouse.move(tp.x + tp.width / 2, tp.y + tp.height / 2); // пробный выбор
+    else if (await page.locator('.halves:not(.trial-pick)').count()) break;
     else await page.mouse.move(700, 400 + Math.random());
     await page.waitForTimeout(25);
   }

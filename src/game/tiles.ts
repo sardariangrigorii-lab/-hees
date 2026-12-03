@@ -2,7 +2,7 @@
 // «вид фигуры → какая именно → куда → подтвердить». На экране не больше 6 плиток с вариантами
 // и 3 плитки управления, каждая во много раз больше ошибки веб-камеры.
 
-import type { Square } from 'chess.js';
+import { Chess, type Square } from 'chess.js';
 import { FILES, quadrantOf, type GameController } from './controller';
 
 export const NAME: Record<string, string> = { k: 'Король', q: 'Ферзь', r: 'Ладья', b: 'Слон', n: 'Конь', p: 'Пешка' };
@@ -313,10 +313,24 @@ export class TileFlow {
       label = `× ${to}`;
       sub = `бьёт ${ACC[m.captured]}${m.isEnPassant() ? ' на проходе' : ''}`;
     }
+    // у превращения итог зависит от фигуры (ферзь может дать пат, конь — мат): он пишется на плитке фигуры
     if (m.promotion) sub = (sub ? sub + ', ' : '') + 'превращение';
-    if (m.san.includes('#')) sub = (sub ? sub + ', ' : '') + 'мат!';
+    else if (m.san.includes('#')) sub = (sub ? sub + ', ' : '') + 'мат!';
     else if (m.san.includes('+')) sub = (sub ? sub + ', ' : '') + 'шах';
     return { id: `move:${to}`, label, sub, squares: [from, to], arrow: { from, to } };
+  }
+
+  /** Что будет после превращения в эту фигуру: мат, пат, шах. */
+  private promoNote(p: string): string | undefined {
+    const { selected, dest } = this.ctl;
+    if (!selected || !dest) return undefined;
+    const g = new Chess(this.ctl.game.fen());
+    try { g.move({ from: selected, to: dest, promotion: p }); } catch { return undefined; }
+    if (g.isCheckmate()) return 'мат!';
+    if (g.isStalemate()) return 'пат — ничья';
+    if (g.isDraw()) return 'ничья';
+    if (g.inCheck()) return 'шах';
+    return undefined;
   }
 
   /** Плитки с вариантами текущего шага (все страницы). */
@@ -326,6 +340,7 @@ export class TileFlow {
       return (['q', 'r', 'b', 'n'] as const).map((p) => ({
         id: `promo:${p}`,
         label: NAME[p],
+        sub: this.promoNote(p),
         glyph: p,
         squares: this.ctl.dest ? [this.ctl.dest] : [],
       }));
@@ -467,7 +482,7 @@ export class TileFlow {
     if (ph === 'paused' && this.menu === 'main') return { items: this.menuOptions(), reserved: [{ id: 'resume', label: 'Продолжить', squares: [], primary: true }] };
     if (ph === 'promo' && this.twoPer) {
       // превращение: обычно ферзь — он крупно первым; остальные фигуры — по одной-две на экране
-      const t = (p: string, primary = false): Tile => ({ id: `promo:${p}`, label: NAME[p], glyph: p, squares: this.ctl.dest ? [this.ctl.dest] : [], primary });
+      const t = (p: string, primary = false): Tile => ({ id: `promo:${p}`, label: NAME[p], sub: this.promoNote(p), glyph: p, squares: this.ctl.dest ? [this.ctl.dest] : [], primary });
       const more = (sub: string): Tile => ({ id: 'promo:more', label: 'Другая фигура', sub, squares: [] });
       const items = this.promoStage === 0 ? [t('q', true), more('конь, ладья или слон')] : this.promoStage === 1 ? [t('n'), more('ладья или слон')] : [t('r'), t('b')];
       return { items, reserved: [{ ...back, sub: this.promoStage === 0 ? 'другая клетка' : this.promoStage === 1 ? 'к ферзю' : 'к коню', wide: true }] };

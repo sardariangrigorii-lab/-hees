@@ -104,6 +104,9 @@ export function grade(lossCp: number): Grade {
 
 export function coachText(g: Grade, bestSan: string, playedSan: string, bestCaptures?: string): string {
   const best = sanRu(bestSan);
+  // мат — главное: не путать упущенный мат с потерей материала
+  if (playedSan.includes('#')) return 'отлично — мат!';
+  if (bestSan.includes('#')) return `мат был возможен сразу: ${best}.`;
   if (g === 'good') return bestSan === playedSan ? 'отличный, лучший в позиции.' : 'хороший.';
   const why = bestCaptures ? `: он забирал ${ACC[bestCaptures]}` : '';
   if (g === 'inaccurate') return `неплохо, но сильнее было ${best}${why}.`;

@@ -43,7 +43,7 @@ async function setupFlow(label) {
   await shot('01-home');
   await page.click('.start-big');
   const digits = new Set(); let restarts = 0, last = null;
-  const t0 = Date.now(); let sawDots = 0, sawTrial = false;
+  const t0 = Date.now(); let sawDots = 0, sawTrial = false, sawPick = false;
   while (Date.now() - t0 < 200000) {
     const d = await page.locator('p.big.digits').innerText({ timeout: 100 }).catch(() => null);
     if (d) await shot('02-countdown');
@@ -59,12 +59,19 @@ async function setupFlow(label) {
       if (sawDots > 20) await shot('03-dots');
       const b = await page.locator('.calib-dot').boundingBox({ timeout: 200 }).catch(() => null);
       if (b) await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    } else if (await page.locator('.trial-pick').count()) {
+      // пробный выбор после настройки: следим за светом половины «Сюда»
+      sawPick = true;
+      await shot('05b-trial-pick');
+      const t = await page.locator('.trial-target .pdot').boundingBox({ timeout: 200 }).catch(() => null);
+      if (t) await page.mouse.move(t.x + t.width / 2 + OFF.x / 2, t.y + t.height / 2 + OFF.y / 2);
     } else if (await page.locator('.halves .pdot').count()) break;
     else await page.mouse.move(700, 400 + Math.random());
     await page.waitForTimeout(30);
   }
   check(restarts === 0, `${label}: отсчёт до калибровки один раз (цифры ${[...digits].join(',')}, повторов ${restarts})`);
   const quick = await page.evaluate(() => window.__session.quickCheck);
+  check(quick ? !sawPick : sawPick && (await page.evaluate(() => !(window.__session.trialPick?.ok === false))), `${label}: пробный выбор ${quick ? 'не нужен (карта проверена)' : 'после новой настройки пройден'}`);
   check(sawDots > 0 && sawTrial, `${label}: точки${quick ? ' (короткая проверка ' + quick.errs.map(Math.round) + ' px)' : ''} и обвод кнопок`);
   const res = await page.evaluate(() => window.__session.followTrial ?? {});
   // повторный запуск с прошедшей проверкой — короткий обвод из 4 блоков

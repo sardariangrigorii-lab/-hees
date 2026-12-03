@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Налоги украинцев в Болгарии</title>
+<meta name="description" content="Сколько налогов и взносов заплатили украинцы (в том числе под временной защитой) в Болгарии в 2022–2026 годах, и сколько стоила их поддержка. Оценка с источниками и допущениями.">
+<style>
+:root {
+  color-scheme: light;
+  --bg: #fbfaf7;
+  --surface: #ffffff;
+  --text: #191919;
+  --text-2: #5c5c5c;
+  --line: #e4e1da;
+  --grid: #eeebe5;
+  --s1: #257de0;   /* налоги — оценка */
+  --s2: #f47230;   /* расходы бюджета */
+  --accent-bg: #eef5fd;
+  --warn-bg: #fff6e8;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #141414;
+    --surface: #1c1c1c;
+    --text: #efefef;
+    --text-2: #a3a3a3;
+    --line: #333;
+    --grid: #2a2a2a;
+    --s1: #338ced;
+    --s2: #e76624;
+    --accent-bg: #16263a;
+    --warn-bg: #2e2414;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #141414; --surface: #1c1c1c; --text: #efefef; --text-2: #a3a3a3;
+  --line: #333; --grid: #2a2a2a; --s1: #338ced; --s2: #e76624;
+  --accent-bg: #16263a; --warn-bg: #2e2414;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+main { max-width: 860px; margin: 0 auto; padding: 32px 16px 64px; }
+h1 { font-size: 1.9rem; line-height: 1.25; margin: 0 0 8px; }
+h2 { font-size: 1.3rem; margin: 40px 0 10px; }
+h3 { font-size: 1.05rem; margin: 22px 0 6px; }
+p, li { color: var(--text); }
+.lead { color: var(--text-2); font-size: 1.05rem; margin: 0 0 24px; }
+.muted { color: var(--text-2); font-size: .9rem; }
+a { color: var(--s1); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px 18px; margin: 16px 0; }
+.callout { background: var(--accent-bg); border-radius: 12px; padding: 14px 18px; margin: 16px 0; }
+.warn { background: var(--warn-bg); border-radius: 12px; padding: 14px 18px; margin: 16px 0; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 20px 0; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+.tile .v { font-size: 1.6rem; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.tile .l { color: var(--text-2); font-size: .85rem; margin-top: 4px; }
+.legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: .9rem; color: var(--text-2); margin: 4px 0 8px; }
+.legend span::before { content: ""; display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; background: var(--c); }
+.chart-wrap { position: relative; }
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+.tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: .85rem; box-shadow: 0 4px 16px rgba(0,0,0,.12); max-width: 280px; display: none; z-index: 2; }
+.tip b { font-variant-numeric: tabular-nums; }
+.controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px 24px; margin: 8px 0 12px; }
+.controls label { display: block; font-size: .9rem; color: var(--text-2); }
+.controls input[type=range] { width: 100%; }
+.controls output { color: var(--text); font-weight: 600; }
+.scen { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0 0; }
+.scen button { font: inherit; font-size: .85rem; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--text); cursor: pointer; }
+.scen button[aria-pressed=true] { border-color: var(--s1); color: var(--s1); font-weight: 600; }
+.table-scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: .88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--text-2); font-weight: 600; }
+details summary { cursor: pointer; color: var(--s1); }
+ol.src li { margin-bottom: 6px; font-size: .9rem; }
+footer { margin-top: 48px; color: var(--text-2); font-size: .85rem; border-top: 1px solid var(--line); padding-top: 16px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Сколько налогов заплатили украинцы в&nbsp;Болгарии</h1>
+  <p class="lead">Оценка за 2022–2026 годы для украинцев под временной защитой, сравнение с расходами государства на их поддержку, источники и допущения. Обновлено 3 декабря 2026.</p>
+
+  <div class="callout">
+    <strong>Главное.</strong> Болгарские ведомства не публикуют сумму налогов, которую заплатили граждане Украины: НАП не раскладывает поступления по гражданству. Поэтому все цифры налогов ниже — <em>оценка</em> по открытым данным о численности, занятости и зарплатах. Расходы, наоборот, взяты из официальных отчётов. При средних допущениях в 2022 году поддержка стоила заметно больше, чем приходило налогов. Уже с 2023 года (при осторожных допущениях — с 2024) налоги и взносы работающих украинцев, по оценке, превышают прямые расходы национального бюджета на поддержку. Большую часть затрат 2022–2023 годов покрыли деньги ЕС.
+  </div>
+
+  <div class="tiles" id="tiles"></div>
+
+  <h2>Налоги и взносы против расходов бюджета</h2>
+  <div class="legend">
+    <span style="--c:var(--s1)">Налоги и соцвзносы с зарплат (оценка, линия — диапазон)</span>
+    <span style="--c:var(--s2)">Расходы национального бюджета на поддержку (официальные данные)</span>
+  </div>
+  <div class="card">
+    <div class="chart-wrap" id="chartWrap">
+      <svg id="chart" viewBox="0 0 800 380" role="img" aria-labelledby="chartTitle chartDesc">
+        <title id="chartTitle">Налоги украинцев и расходы бюджета Болгарии по годам, млн левов</title>
+        <desc id="chartDesc">Столбцы по годам с 2022 по 2026: оценка налогов и взносов с зарплат и официальные расходы национального бюджета. Те же данные есть в таблице ниже.</desc>
+      </svg>
+      <div class="tip" id="tip" role="status"></div>
+    </div>
+    <p class="muted">Млн левов (1 € = 1,95583 лв.; с 2026 года Болгария перешла на евро, для сравнения суммы оставлены в левах). 2022 год — с марта по декабрь. 2026 — оценка на полный год. Для 2024 года известны только ассигнования Минтуризма за первое полугодие, поэтому столбец расходов неполный. За 2025–2026 годы сводных данных о расходах нет.</p>
+
+    <h3>Попробуйте свои допущения</h3>
+    <div class="scen" role="group" aria-label="Сценарий">
+      <button type="button" data-s="low">Осторожный</button>
+      <button type="button" data-s="mid" aria-pressed="true">Средний</button>
+      <button type="button" data-s="high">Оптимистичный</button>
+    </div>
+    <div class="controls">
+      <label>Доля работающих относительно базовой оценки: <output id="oEmp">100%</output>
+        <input type="range" id="emp" min="50" max="150" step="5" value="100">
+      </label>
+      <label>Зарплата украинцев, % от средней по стране: <output id="oWage">60%</output>
+        <input type="range" id="wage" min="35" max="100" step="5" value="60">
+      </label>
+    </div>
+    <p class="muted">Зарплата не опускается ниже минимальной. Числа на плитках, в графике и в таблице пересчитываются сразу.</p>
+  </div>
+
+  <h2>Таблица данных</h2>
+  <div class="table-scroll">
+    <table id="tbl">
+      <thead><tr>
+        <th>Год</th><th>Под защитой, тыс.</th><th>Работают, тыс.</th><th>Зарплата, лв./мес.</th><th>Налоги и взносы, млн лв.</th><th>Расходы бюджета, млн лв.</th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <p class="muted">«Под защитой» — люди с действующей временной защитой (Eurostat, июль каждого года; для 2022 — портал «България за Украйна», октябрь 2022). «Работают» — оценка: 55% трудоспособного возраста × доля занятых.</p>
+
+  <h2>Как считалась оценка налогов</h2>
+  <p>Формула для каждого года:</p>
+  <p class="card" style="font-family: ui-monospace, Menlo, monospace; font-size:.9rem">налоги = люди под защитой × 55% (трудоспособный возраст) × доля занятых × зарплата × месяцы × 41,3%</p>
+  <ul>
+    <li><strong>41,3% от брутто-зарплаты</strong> — это 13,78% взносов работника, 10% подоходного налога с остатка (≈8,6% от брутто) и ≈18,9% взносов работодателя. Ставки — по болгарскому законодательству, лимит максимального облагаемого дохода на таких зарплатах не достигается.</li>
+    <li><strong>Доля занятых.</strong> 15% в 2022 году — по данным правительства, к середине июня 2022 работали более 5 600 человек, это «более 15% трудоспособных». 35,4% в 2025 году — по исследованию УВКБ ООН. Промежуточные годы (22% в 2023, 30% в 2024) — интерполяция; на 2026 взято 36%.</li>
+    <li><strong>Зарплата.</strong> Прямых данных о зарплатах украинцев нет. Многие работают в туризме, сфере услуг и строительстве, часто на минимальной зарплате или чуть выше. Базовое допущение — 60% от средней зарплаты по стране, но не ниже минимальной (710 лв. в 2022, 780 в 2023, 933 в 2024, 1 077 в 2025, 620,20 € ≈ 1 213 лв. в 2026).</li>
+    <li><strong>Трудоспособный возраст.</strong> Среди беженцев много детей и пожилых, поэтому взято 55% от общего числа.</li>
+  </ul>
+  <div class="warn">
+    <strong>Чего оценка не учитывает.</strong>
+    <ul style="margin:6px 0 0">
+      <li><strong>НДС и акцизы с покупок.</strong> Это, вероятно, ещё заметная сумма: в марте 2022 года по украинским картам в Болгарии потратили около 30 млн лв. за месяц (данные «Борики», приведённые депутатом Владиславом Паневым), что журналисты пересчитали как минимум в 6,5 млн лв. НДС в месяц. Но это пик, когда через страну проезжали сотни тысяч людей, и надёжного ряда по годам нет.</li>
+      <li><strong>Украинцев не под временной защитой.</strong> Тех, кто живёт в Болгарии по ВНЖ, по рабочим визам, с болгарским гражданством (например, бессарабские болгары). Они тоже платят налоги, но в эту оценку не входят.</li>
+      <li><strong>Теневую занятость.</strong> Работа без договора налогов не даёт, а её доля неизвестна.</li>
+      <li><strong>Субсидированные рабочие места.</strong> В 2022–2023 годах по проекту «Солидарность» часть зарплат и взносов работодателя оплачивалась из фондов ЕС. Эти «налоги» частично пришли из тех же денег поддержки.</li>
+    </ul>
+  </div>
+
+  <h2>Что известно о расходах</h2>
+  <ul>
+    <li><strong>2022 год.</strong> Основная статья — гуманитарная программа размещения в гостиницах: сначала 40 лв. в день на человека, с июня 15 лв. (с питанием) или 10 лв. По данным МВД и Минфина на ноябрь 2022 года, из государственного бюджета было потрачено около 200 млн лв. Сводка министерств для фактчека БНР в июле 2023 года даёт другую картину: вся программа размещения стоила 234 млн лв., из них 140 млн — средства ЕС и 94 млн — национальные. Вместе с соцпомощью, продуктовыми ваучерами и программой занятости это около 264 млн лв. с февраля 2022 по июнь 2023. На графике показано 200 млн, а линия идёт вниз до 94 млн, потому что ведомства по-разному считают долю ЕС.</li>
+    <li><strong>2023 год — 26,2 млн лв.</strong> из госбюджета, по ответу министра финансов Асена Василева в парламенте (январь 2024). Минтуризма в 2023 году потратило 56,2 млн, но 37,6 млн из них — долги за 2022 год. По словам министра, большая часть расходов возмещена программами ЕС.</li>
+    <li><strong>2024 год — не меньше 15,4 млн лв.</strong> Это только дополнительные ассигнования Минтуризма на гуманитарную программу за первое полугодие (6,15 и 9,28 млн). Полной годовой сводки найти не удалось.</li>
+    <li><strong>Медицинская страховка.</strong> Государство платит взносы за детей, пенсионеров и неработающих (постановление № 69 от 5 мая 2022). В 2023 году — 4,7 млн лв. через НЗОК. Работающие платят взносы сами, как болгары.</li>
+  </ul>
+  <p>Утверждение, что на украинских беженцев из бюджета потратили «почти 1 млрд лв.», фактчек БНР признал неверным.</p>
+
+  <h2>Общий вклад в экономику</h2>
+  <p>В июле 2026 года УВКБ ООН и ESTAT опубликовали исследование о беженцах в Болгарии: в 2025 году их вклад в ВВП оценён в <strong>471,6 млн €</strong>, это около 0,5% ВВП. Работают 35,4% людей трудоспособного возраста. Если поднять занятость до 66% и убрать основные барьеры (язык, признание дипломов, детские сады), вклад через налоги и потребление мог бы дойти до 1,19 млрд € в год. Важно: это все беженцы, а не только украинцы, хотя украинцы среди них — большинство. И это вклад в ВВП, а не в бюджет; налоги — только его часть.</p>
+
+  <h2>Как читать эти цифры</h2>
+  <ul>
+    <li><strong>Налоги — это не «чистая прибыль» бюджета.</strong> Работающие люди и их дети пользуются школами, больницами, транспортом. Эти расходы есть и у болгар, и в «расходы на поддержку» они не входят. Соцвзносы ещё и формируют будущие права на пенсию.</li>
+    <li><strong>Расходы на поддержку в основном временные.</strong> Они резко упали после 2022 года, а налоги растут вместе с занятостью и зарплатами. Поэтому сравнение по годам честнее, чем одна сумма за всё время.</li>
+    <li><strong>Были и злоупотребления.</strong> Проверки гостиничной программы находили «мёртвые души» — оплату за людей, которых в гостиницах не было. В июне 2025 года партия ИТН заявила об ущербе бюджету более 860 тыс. лв. Это касается отдельных получателей и гостиниц, а на общие масштабы почти не влияет.</li>
+    <li><strong>Главная неопределённость — зарплаты и занятость.</strong> Попробуйте ползунки выше: при осторожных допущениях налоги 2023–2025 годов примерно вдвое меньше, при оптимистичных — заметно больше. При средних и оптимистичных допущениях налоги превышают прямые расходы бюджета начиная с 2023 года. При осторожных — с 2024 года: в 2023 году получается около 17 млн налогов против 26 млн расходов. За 2022–2025 годы в сумме налоги и расходы национального бюджета, скорее всего, одного порядка: около 140–240 млн лв. расходов (без 2025 года) против примерно 235 млн лв. налогов в среднем сценарии.</li>
+  </ul>
+
+  <h2>Источники</h2>
+  <ol class="src">
+    <li>Eurostat через The Sofia Globe: численность под временной защитой в Болгарии в 2022–2026 годах (сентябрь 2026). <a href="https://sofiaglobe.com/2026/09/10/eurostat-76-385-people-who-fled-war-in-ukraine-had-temporary-protection-in-bulgaria-in-july-2026/">sofiaglobe.com</a></li>
+    <li>Eurostat через БНР: 76 675 человек под защитой на ноябрь 2025. <a href="https://bnrnews.bg/en/post/412783/eurostat-over-76000-ukrainian-refugees-in-bulgaria-as-of-november-2025">bnrnews.bg</a></li>
+    <li>«168 часа»: выдано 174 858 документов о защите, действующих — 69 789 (февраль 2024). <a href="https://www.168chasa.bg/Article/17231178">168chasa.bg</a></li>
+    <li>Правительство Болгарии через БНР/БТА: более 5 600 работающих, более 15% трудоспособных (июнь 2022). <a href="https://www.bta.bg/en/news/282367-over-5-600-ukrainian-refugees-get-full-time-employment">bta.bg</a></li>
+    <li>Агентство по занятости: около 2 400 с трудовым договором (май 2022). <a href="https://www.investor.bg/a/517-pazar-na-truda/352023-2400-ukraintsi-sa-zapochnali-rabota-s-trudov-dogovor-v-balgariya">investor.bg</a></li>
+    <li>Министерство труда и соцполитики: 5 270 человек начали работу через бюро труда, 3 229 — на субсидированных местах (сентябрь 2023). <a href="https://www.mlsp.government.bg/nad-5200-ukrainski-bezhantsi-sa-zapochnali-rabota-v-blgariya-s-posrednichestvoto-na-byurata-po-truda">mlsp.government.bg</a></li>
+    <li>Европейский институт / УВКБ ООН: занятость 35,4%, вклад в ВВП 471,6 млн € в 2025 году (август 2026). <a href="https://www.europeaninstitute.bg/novini/nerealiziraniyat-potentsial-na-ikonomicheskoto-vklyuchvane-na-bezhantsi-v-balgariya/">europeaninstitute.bg</a></li>
+    <li>Mediapool: исследование УВКБ ООН и ESTAT, потенциал ещё 600 млн € (июль 2026). <a href="https://www.mediapool.bg/po-dobrata-integratsiya-na-bezhantsite-nosi-potentsial-za-oshte-600-mln-evro-za-balgarskata-ikonomika-news385649.html">mediapool.bg</a></li>
+    <li>Investor.bg / БТА: расходы госбюджета в 2023 году — 26,2 млн лв., ответ министра финансов (январь 2024). <a href="https://www.investor.bg/a/540-danatsi-i-byudzhet/388271-byudzhetnite-razhodi-za-ukrainski-bezhantsi-u-nas-prez-2023-g-dostigat-26-mln-lv">investor.bg</a></li>
+    <li>News.bg / БГНЕС: из бюджета на беженцев ушло 200 млн лв. (ноябрь 2022). <a href="https://news.bg/politics/grupa-v-mvr-poe-ukrainskite-bezhantsi-smetkata-v-byudzheta-stigna-200-mln-lv.html">news.bg</a></li>
+    <li>Club Z, по фактчеку БНР: 234 млн на размещение (140 млн — ЕС), всего около 264 млн лв. (июль 2023). <a href="https://clubz.bg/139218">clubz.bg</a>; фактчек БНР: <a href="https://bnr.bg/factcheck/post/101851975/ne-e-varno-che-za-ukrainskite-bejanci-sa-izharcheni-pochti-1-mlrd-lv-ot-budjeta">bnr.bg</a></li>
+    <li>The Sofia Globe: около 87 млн лв. одобрено на размещение и ставки программы (октябрь 2022). <a href="https://sofiaglobe.com/2022/10/17/bulgarias-government-has-approved-about-87m-leva-for-accommodating-ukrainians/">sofiaglobe.com</a></li>
+    <li>Минтуризма: отчёт об исполнении бюджета за первое полугодие 2024. <a href="https://www.tourism.government.bg/sites/tourism.government.bg/files/uploads/Budjet/2024/06-3/otchet_-_mt_30.06.2024_finale.pdf">tourism.government.bg</a></li>
+    <li>Mediapool: ещё 14,9 млн лв. гостиницам за 2022 год (февраль 2023). <a href="https://www.mediapool.bg/kabinetat-odobri-novi-blizo-15-mln-lv-za-hotelieri-nastanili-ukrainski-bezhantsi-news344697.html">mediapool.bg</a></li>
+    <li>Novini247 / Trafficnews: 30 млн лв. по украинским картам за март 2022, оценка НДС (апрель 2022). <a href="https://novini247.com/novini/balgariya-zasega-pecheli-ot-ukraintsite-izbyagali-u-nas-ot-voynata_4387155.html">novini247.com</a></li>
+    <li>ELA (Европейское агентство по труду): условия работы для украинцев в Болгарии, проект «Солидарность» (февраль 2023). <a href="https://www.ela.europa.eu/sites/default/files/2023-03/BG-Country-Fiche_ELA_Ukraine-update_February-2023.pdf">ela.europa.eu</a></li>
+    <li>НСИ: средняя годовая брутто-зарплата за 2024 год — 27 898 лв. <a href="https://www.nsi.bg/tsb/wp-content/uploads/2026/01/Press-release_4_Labour2024.pdf">nsi.bg</a>; БТА: средняя зарплата 2 678 лв. в IV квартале 2025. <a href="https://www.bta.bg/bg/news/economy/1063382-srednata-zaplata-v-balgariya-belezhi-rast-ot-11-na-sto-prez-chetvartoto-trimesec">bta.bg</a></li>
+    <li>НАП: работающие под временной защитой платят взносы как местные лица. <a href="https://kik-info.com/stanovishta-na-nap/d15d0c54d56ec20bb9e1f50b6721d9c5">kik-info.com</a></li>
+    <li>Banker.bg: декларация ИТН об ущербе более 860 тыс. лв. (июнь 2025). <a href="https://banker.bg/2025/06/13/ot-itn-s-deklaracziya-ukrainski-bezhanczi/">banker.bg</a></li>
+  </ol>
+
+  <footer>
+    Страница не является официальной статистикой. Это независимая оценка по открытым источникам, расчёт можно проверить и повторить по формуле выше. Средние зарплаты за 2022, 2023 и 2026 годы приблизительные. Если вы нашли официальные данные НАП о налогах по гражданству, оценку стоит заменить ими.
+  </footer>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  // Данные по годам. pop — тыс. человек под временной защитой; er — доля занятых (базовая);
+  // avg — средняя брутто-зарплата по стране, лв./мес.; min — минимальная; m — месяцев.
+  var YEARS = [
+    { y: 2022, pop: 55,   er: 0.15,  avg: 1770, min: 710,  m: 10, cost: 200,  costLo: 94,  costNote: "≈200 млн по МВД/Минфину (ноябрь 2022); 94 млн — национальная доля по фактчеку БНР" },
+    { y: 2023, pop: 60,   er: 0.22,  avg: 2030, min: 780,  m: 12, cost: 26.2, costNote: "26,2 млн — министр финансов, январь 2024" },
+    { y: 2024, pop: 60.2, er: 0.30,  avg: 2325, min: 933,  m: 12, cost: 15.4, partial: true, costNote: "не меньше 15,4 млн — только Минтуризма, I полугодие" },
+    { y: 2025, pop: 69.4, er: 0.354, avg: 2550, min: 1077, m: 12, cost: null, costNote: "сводных данных нет" },
+    { y: 2026, pop: 76.4, er: 0.36,  avg: 2800, min: 1213, m: 12, cost: null, forecast: true, costNote: "сводных данных нет" }
+  ];
+  var WORK_AGE = 0.55, WEDGE = 0.413;
+  var SCEN = { low: { emp: 60, wage: 40 }, mid: { emp: 100, wage: 60 }, high: { emp: 125, wage: 80 } };
+
+  function calc(d, empK, wageK) {
+    var workers = d.pop * 1000 * WORK_AGE * Math.min(1, d.er * empK);
+    var wage = Math.max(d.min, d.avg * wageK);
+    return { workers: workers, wage: wage, tax: workers * wage * d.m * WEDGE / 1e6 };
+  }
+
+  var fmt1 = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1, minimumFractionDigits: 0 });
+  var fmt0 = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
+  function mln(v) { return (v >= 100 ? fmt0.format(v) : fmt1.format(v)) + " млн лв."; }
+
+  var empEl = document.getElementById("emp"), wageEl = document.getElementById("wage");
+  var svg = document.getElementById("chart"), tip = document.getElementById("tip"), wrap = document.getElementById("chartWrap");
+  var NS = "http://www.w3.org/2000/svg";
+
+  function el(name, attrs, text) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  function niceMax(v) {
+    var steps = [50, 100, 150, 200, 250, 300, 400, 500, 600, 800, 1000];
+    for (var i = 0; i < steps.length; i++) if (v <= steps[i]) return steps[i];
+    return Math.ceil(v / 200) * 200;
+  }
+
+  function render() {
+    var empK = +empEl.value / 100, wageK = +wageEl.value / 100;
+    document.getElementById("oEmp").textContent = empEl.value + "%";
+    document.getElementById("oWage").textContent = wageEl.value + "%";
+    document.querySelectorAll(".scen button").forEach(function (b) {
+      var s = SCEN[b.dataset.s];
+      b.setAttribute("aria-pressed", String(s.emp === +empEl.value && s.wage === +wageEl.value));
+    });
+
+    var rows = YEARS.map(function (d) {
+      var c = calc(d, empK, wageK), lo = calc(d, empK * 0.6, 0), hi = calc(d, empK * 1.25, Math.max(wageK, 0.8));
+      return { d: d, c: c, lo: Math.min(lo.tax, c.tax), hi: Math.max(hi.tax, c.tax) };
+    });
+
+    // --- Chart ---
+    while (svg.lastChild && svg.lastChild.nodeName !== "desc") svg.removeChild(svg.lastChild);
+    var W = Math.max(300, Math.round(wrap.clientWidth || 800)), H = W < 500 ? 300 : 380, L = W < 500 ? 36 : 56, R = 8, T = 28, B = 44;
+    svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+    var pw = W - L - R, ph = H - T - B;
+    var maxV = niceMax(Math.max.apply(null, rows.map(function (r) { return Math.max(r.hi, r.d.cost || 0); })));
+    var y = function (v) { return T + ph - v / maxV * ph; };
+    var g = el("g", {});
+    svg.appendChild(g);
+    var ticks = 5;
+    for (var i = 0; i <= ticks; i++) {
+      var v = maxV / ticks * i, yy = y(v);
+      g.appendChild(el("line", { x1: L, x2: W - R, y1: yy, y2: yy, stroke: "var(--grid)", "stroke-width": 1 }));
+      g.appendChild(el("text", { x: L - 8, y: yy + 4, "text-anchor": "end", "font-size": 12, fill: "var(--text-2)" }, fmt0.format(v)));
+    }
+    g.appendChild(el("text", { x: 0, y: 12, "text-anchor": "start", "font-size": 11, fill: "var(--text-2)" }, "млн лв."));
+    var band = pw / rows.length, bw = Math.min(46, band * 0.34);
+    rows.forEach(function (r, idx) {
+      var cx = L + band * idx + band / 2;
+      var x1 = cx - bw - 1, x2 = cx + 1;
+      // tax bar
+      g.appendChild(barPath(x1, y(r.c.tax), bw, y(0) - y(r.c.tax), "var(--s1)", r.d.forecast ? 0.55 : 1));
+      // range whisker
+      var wx = x1 + bw / 2;
+      g.appendChild(el("line", { x1: wx, x2: wx, y1: y(r.hi), y2: y(r.lo), stroke: "var(--text)", "stroke-width": 1.5, opacity: 0.7 }));
+      [r.hi, r.lo].forEach(function (v) { g.appendChild(el("line", { x1: wx - 5, x2: wx + 5, y1: y(v), y2: y(v), stroke: "var(--text)", "stroke-width": 1.5, opacity: 0.7 })); });
+      // cost bar
+      if (r.d.cost != null) {
+        g.appendChild(barPath(x2, y(r.d.cost), bw, y(0) - y(r.d.cost), "var(--s2)", r.d.partial ? 0.55 : 1));
+        if (r.d.costLo != null) {
+          var cxw = x2 + bw / 2;
+          g.appendChild(el("line", { x1: cxw, x2: cxw, y1: y(r.d.cost), y2: y(r.d.costLo), stroke: "var(--text)", "stroke-width": 1.5, opacity: 0.7 }));
+          g.appendChild(el("line", { x1: cxw - 5, x2: cxw + 5, y1: y(r.d.costLo), y2: y(r.d.costLo), stroke: "var(--text)", "stroke-width": 1.5, opacity: 0.7 }));
+        }
+        if (r.d.partial) g.appendChild(el("text", { x: x2 + bw / 2, y: y(r.d.cost) - 6, "text-anchor": "middle", "font-size": 11, fill: "var(--text-2)" }, "≥"));
+      } else {
+        g.appendChild(el("text", { x: x2 + bw / 2, y: y(0) - 8, "text-anchor": "middle", "font-size": 11, fill: "var(--text-2)" }, "н/д"));
+      }
+      // direct label on tax value
+      g.appendChild(el("text", { x: x1 + bw / 2, y: y(r.hi) - 6, "text-anchor": "middle", "font-size": 11.5, fill: "var(--text)" }, fmt0.format(r.c.tax)));
+      g.appendChild(el("text", { x: cx, y: H - B + 20, "text-anchor": "middle", "font-size": 13, fill: "var(--text)" }, r.d.y + (r.d.forecast ? "*" : "")));
+      // hit area
+      var hit = el("rect", { x: L + band * idx, y: T, width: band, height: ph, fill: "transparent" });
+      hit.addEventListener("mousemove", function (e) { showTip(e, r); });
+      hit.addEventListener("mouseleave", hideTip);
+      hit.addEventListener("touchstart", function (e) { showTip(e.touches[0], r); }, { passive: true });
+      g.appendChild(hit);
+    });
+    g.appendChild(el("line", { x1: L, x2: W - R, y1: y(0), y2: y(0), stroke: "var(--text-2)", "stroke-width": 1 }));
+    g.appendChild(el("text", { x: W - R, y: H - 4, "text-anchor": "end", "font-size": 11, fill: "var(--text-2)" }, "* 2026 — оценка на полный год"));
+
+    // --- Table ---
+    var tb = document.querySelector("#tbl tbody");
+    tb.innerHTML = "";
+    rows.forEach(function (r) {
+      var tr = document.createElement("tr");
+      [
+        r.d.y + (r.d.forecast ? " (оценка)" : r.d.y === 2022 ? " (мар–дек)" : ""),
+        fmt1.format(r.d.pop),
+        fmt1.format(r.c.workers / 1000),
+        fmt0.format(r.c.wage),
+        fmt1.format(r.c.tax) + " (" + fmt0.format(r.lo) + "–" + fmt0.format(r.hi) + ")",
+        r.d.cost != null ? (r.d.partial ? "≥ " : "") + fmt1.format(r.d.cost) + (r.d.costLo != null ? " (от " + fmt0.format(r.d.costLo) + ")" : "") : "н/д"
+      ].forEach(function (t) { var td = document.createElement("td"); td.textContent = t; tr.appendChild(td); });
+      tb.appendChild(tr);
+    });
+
+    // --- Tiles ---
+    var sum = function (a, b) { return rows.slice(a, b).reduce(function (s, r) { return s + r.c.tax; }, 0); };
+    var sumLo = rows.slice(0, 4).reduce(function (s, r) { return s + r.lo; }, 0);
+    var sumHi = rows.slice(0, 4).reduce(function (s, r) { return s + r.hi; }, 0);
+    var r25 = rows[3];
+    document.getElementById("tiles").innerHTML =
+      tile(mln(sum(0, 4)), "налоги и взносы с зарплат за 2022–2025 (оценка; диапазон " + fmt0.format(sumLo) + "–" + fmt0.format(sumHi) + ")") +
+      tile(mln(r25.c.tax), "оценка за 2025 год, ≈" + fmt1.format(r25.c.workers / 1000) + " тыс. работающих") +
+      tile("≈264 млн лв.", "вся поддержка с февраля 2022 по июнь 2023, большая часть — деньги ЕС") +
+      tile("471,6 млн €", "вклад всех беженцев в ВВП Болгарии в 2025 году (УВКБ ООН)");
+  }
+
+  function tile(v, l) { return '<div class="tile"><div class="v">' + v + '</div><div class="l">' + l + "</div></div>"; }
+
+  function barPath(x, yTop, w, h, fill, op) {
+    var r = Math.min(4, h, w / 2);
+    var d = "M" + x + "," + (yTop + h) + "V" + (yTop + r) + "Q" + x + "," + yTop + " " + (x + r) + "," + yTop +
+      "H" + (x + w - r) + "Q" + (x + w) + "," + yTop + " " + (x + w) + "," + (yTop + r) + "V" + (yTop + h) + "Z";
+    return el("path", { d: d, fill: fill, opacity: op });
+  }
+
+  function showTip(e, r) {
+    var b = wrap.getBoundingClientRect();
+    tip.innerHTML = "<strong>" + r.d.y + (r.d.forecast ? " (оценка на год)" : "") + "</strong><br>" +
+      "Налоги и взносы: <b>" + mln(r.c.tax) + "</b><br><span style='color:var(--text-2)'>диапазон " + fmt0.format(r.lo) + "–" + fmt0.format(r.hi) +
+      "; ≈" + fmt1.format(r.c.workers / 1000) + " тыс. работающих, " + fmt0.format(r.c.wage) + " лв./мес.</span><br>" +
+      "Расходы бюджета: <b>" + (r.d.cost != null ? (r.d.partial ? "≥ " : "") + mln(r.d.cost) : "н/д") + "</b><br><span style='color:var(--text-2)'>" + r.d.costNote + "</span>";
+    tip.style.display = "block";
+    var x = e.clientX - b.left + 14, yy = e.clientY - b.top + 14;
+    if (x + tip.offsetWidth > b.width) x = Math.max(0, e.clientX - b.left - tip.offsetWidth - 14);
+    tip.style.left = x + "px"; tip.style.top = yy + "px";
+  }
+  function hideTip() { tip.style.display = "none"; }
+
+  empEl.addEventListener("input", render);
+  wageEl.addEventListener("input", render);
+  document.querySelectorAll(".scen button").forEach(function (b) {
+    b.addEventListener("click", function () { var s = SCEN[b.dataset.s]; empEl.value = s.emp; wageEl.value = s.wage; render(); });
+  });
+  document.addEventListener("touchstart", function (e) { if (!svg.contains(e.target)) hideTip(); }, { passive: true });
+  render();
+  var rt; window.addEventListener("resize", function () { clearTimeout(rt); rt = setTimeout(render, 100); });
+})();
+</script>
+</body>
+</html>

@@ -161,6 +161,10 @@ await makeMove('ход 1');
 // «Назад» на шаге фигур
 await page.waitForFunction(() => window.__game.phase === 'piece', null, { timeout: 25000 });
 await arm();
+await page.waitForSelector('.sector .pdot', { timeout: 10000 }).catch(async () => {
+  console.log('нет четвертей:', JSON.stringify(await st()), await page.evaluate(() => [...document.querySelectorAll('.tile, .sector')].map((e) => e.id + ':' + e.textContent.slice(0, 30)).join(' | ')));
+  await page.screenshot({ path: out + 'no-sectors.png' });
+});
 const sid = await page.evaluate(() => document.querySelector('.sector .pdot').parentElement.id);
 await followSel('#' + sid);
 await page.waitForTimeout(1300);

@@ -15,6 +15,8 @@ export interface PursuitTarget {
   strict?: boolean;
   /** «Назад» и подобное: случайный выбор хуже промедления — порог выше и удержание вдвое дольше */
   careful?: boolean;
+  /** место кнопки на экране: осторожная цель выбирается, только если взгляд рядом с ней */
+  near?: { left: number; top: number; right: number; bottom: number };
   /** свой период (полоски у края ходят в другом темпе, чтобы не совпадать с плитками) */
   periodMs?: number;
   hw?: number;
@@ -45,6 +47,8 @@ export interface PursuitOpts {
   edgeHoldMs: number;
   /** скачок взгляда между кадрами больше этого — перевод глаз, окно начинается заново */
   jumpPx: number;
+  /** осторожная цель: насколько далеко (px) от кнопки может быть взгляд (медиана за 2,4 с); 0 — не проверять */
+  nearPx: number;
 }
 
 export const PURSUIT_DEFAULTS: PursuitOpts = {
@@ -59,6 +63,7 @@ export const PURSUIT_DEFAULTS: PursuitOpts = {
   edgeFlat: 0.7,
   edgeHoldMs: 3000,
   jumpPx: 150,
+  nearPx: 0,
 };
 
 /** Сдвиги по времени (взгляд сглажен и запаздывает): берём лучший. */
@@ -192,6 +197,20 @@ export class PursuitSelector {
   /** Сколько длится провал слежения, который не сбрасывает набранное: у края дольше. */
   private grace(): number {
     return this.leader && this.targets.find((x) => x.id === this.leader)?.strict ? 2500 : 500;
+  }
+
+  /**
+   * Взгляд действительно у кнопки: похожее движение глаз по доске не должно подтверждать ход.
+   * Медиана расстояния от взгляда до кнопки за последние 2,4 с не больше nearPx.
+   */
+  nearOk(id: string, t: number): boolean {
+    const tg = this.targets.find((x) => x.id === id);
+    if (!this.opts.nearPx || !tg?.near) return true;
+    const b = tg.near;
+    const d = this.buf.filter((s) => s.t >= t - 2400).map((s) => Math.hypot(Math.max(b.left - s.x, 0, s.x - b.right), Math.max(b.top - s.y, 0, s.y - b.bottom)));
+    if (d.length < 10) return false;
+    d.sort((p, q) => p - q);
+    return d[Math.floor(d.length / 2)] <= this.opts.nearPx;
   }
 
   private holdFor(id: string): number {
@@ -340,7 +359,7 @@ export class PursuitSelector {
     const strict = !!topT?.strict;
     // осторожная цель: порог выше обычного (не ниже 0,75), чтобы скользнувший по ней взгляд не выбирал её
     const need = strict ? this.opts.edgeMin : topT?.careful ? Math.max(0.75, this.opts.minScore + 0.08) : this.opts.minScore;
-    const ok = !still && top[1] > need && top[1] - (second?.[1] ?? -1) > this.opts.margin;
+    const ok = !still && top[1] > need && top[1] - (second?.[1] ?? -1) > this.opts.margin && (!topT?.careful || this.nearOk(top[0], t));
     if (!ok) {
       // короткий провал (поворот света, моргание) не сбрасывает набранное удержание
       // у края отсчёт долгий (3 с): провал до 2,5 с его не сбрасывает, а только приостанавливает

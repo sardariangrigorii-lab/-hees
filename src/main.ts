@@ -53,10 +53,21 @@ const storage = {
   get(k: string) {
     try { return localStorage.getItem(k); } catch { return null; }
   },
-  set(k: string, v: string) {
-    try { localStorage.setItem(k, v); } catch { /* приватный режим */ }
+  set(k: string, v: string): boolean {
+    try { localStorage.setItem(k, v); return true; } catch { return false; /* приватный режим или нет места */ }
   },
 };
+
+/** Запись партии: не получилось — заметное предупреждение, позиция на экране остаётся, игра идёт дальше. */
+function saveGame(pgn: string) {
+  const ok = storage.set(SAVE_KEY, pgn);
+  let w = document.querySelector<HTMLElement>('.save-warn');
+  if (ok) { w?.remove(); return; }
+  if (!w) {
+    w = el('div', 'save-warn', 'Партия не сохранилась: в браузере не хватает места. Играть можно дальше, но после перезагрузки последние ходы пропадут.');
+    document.body.append(w);
+  }
+}
 
 // ---------- поток взгляда ----------
 interface GazeSample {
@@ -112,6 +123,7 @@ function dispatch(s: GazeSample) {
   stats.times.push(s.t);
   if (stats.times.length > 30) stats.times.shift();
   if (s.point) lastPointT = s.t;
+  lastFrameT = performance.now();
   if (settings.cursor && cursorVisible && s.point) {
     cursor.hidden = false;
     cursor.style.left = `${s.point.x}px`;
@@ -141,6 +153,36 @@ if (tracker) {
   });
 }
 let cameraWanted = false;
+
+// камера пропала (занята другой программой, отключилась, браузер остановил поток):
+// крупное сообщение и повторное подключение каждые 3 с; после восстановления выбор начинается заново
+let lastFrameT = 0;
+if (tracker instanceof Tracker) {
+  let camWarn: HTMLElement | null = null;
+  let retrying = false;
+  const reconnect = async () => {
+    if (retrying) return;
+    retrying = true;
+    try {
+      tracker.stop();
+      await tracker.startCamera();
+    } catch { /* следующая попытка через 3 с */ }
+    retrying = false;
+  };
+  setInterval(() => {
+    if (!cameraWanted || document.hidden || !lastFrameT) return;
+    const lost = performance.now() - lastFrameT > 3000;
+    if (lost && !camWarn) {
+      camWarn = el('div', 'cam-warn');
+      const b = el('button', 'help', 'Подключить камеру');
+      b.onclick = () => void reconnect();
+      camWarn.append(el('div', 'cam-warn-title', 'Камера отключена'), el('div', '', 'Подключаюсь снова… Если камера занята другой программой, закройте её.'), b);
+      document.body.append(camWarn);
+    }
+    if (!lost && camWarn) { camWarn.remove(); camWarn = null; }
+    if (lost) void reconnect();
+  }, 3000);
+}
 
 function gaussian() {
   return Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
@@ -510,13 +552,16 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false, qui
   items.forEach((it, i) => { if (!active.includes(i)) it.e.style.visibility = 'hidden'; });
   let todo = [...active];
   // второй проход — только блоки, где слежение не засчиталось
-  for (let pass = 0; pass < 2 && todo.length; pass++) {
+  // два блока подряд не засчитаны — дальше не мучаем: отдых и повтор (иначе ожидание тянется минутами)
+  let missRow = 0, giveUp = false;
+  for (let pass = 0; pass < 2 && todo.length && !giveUp; pass++) {
   if (pass) {
     for (const i of todo) items[i].e.classList.remove('done-trial');
     msg.textContent = 'Ещё раз — только блоки, где не получилось';
     await sleep(1800);
   }
   for (const i of todo) {
+    if (giveUp) break;
     const it = items[i], tg = targets[i];
     for (const x of items) x.e.classList.toggle('dim', x !== it);
     // засчитано — свет останавливается, на блоке крупно «✓ Готово», блок притухает, следующий
@@ -559,7 +604,7 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false, qui
           const r = it.e.getBoundingClientRect();
           light.style.transform = `translate(${d.x - r.left}px, ${d.y - r.top}px)${tg.shape === 'vline' || (tg.shape === 'rect' && onVerticalEdge(tg, probe.angle(tg, t))) ? ' rotate(90deg)' : ''}`;
           if (followMs > 1800 && t - t0 >= dur) return resolve(true);
-          if (t - t0 > 40000) return resolve(false);
+          if (t - t0 > 25000) return resolve(false);
           if (t - t0 > dur + 4000) msg.textContent = 'Свет едет дальше — просто следите за ним глазами';
           requestAnimationFrame(step);
         };
@@ -578,6 +623,8 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false, qui
       it.e.classList.remove('picked', 'skipped');
       it.e.classList.add('done-trial');
       okBlocks[i] = ok;
+      missRow = ok ? 0 : missRow + 1;
+      if (missRow >= 2) giveUp = true;
     }
   }
   todo = todo.filter((i) => !okBlocks[i]);
@@ -625,6 +672,7 @@ async function followTrial(dot: HTMLElement, note: HTMLElement, fit = false, qui
   const errs: number[] = [];
   for (const i of active) {
     const it = items[i], r = recs[i];
+    if (!r) continue; // блок не дошёл до очереди (настройку прервали после двух пропусков)
     // все цели группы «движутся» для подсчёта, светилась только одна — так видно, не спутает ли игра её с другими
     const sel = new PursuitSelector({ periodMs: CIRCLE_MS, windowMs: 3000, minScore: 2, edgeMin: 2 });
     // как в игре: на экране вместе либо четверти, либо плитки, плюс «Пауза» и «Назад»
@@ -990,6 +1038,24 @@ function framePath(r: DOMRect, inset: number) {
 const QUICK_POINTS: [number, number][] = [[0.3, 0.35], [0.7, 0.65]];
 const TUNE_POINTS: [number, number][] = [[0.5, 0.5], [0.1, 0.12], [0.9, 0.12], [0.9, 0.88], [0.1, 0.88]];
 
+/** Команды, которые нельзя выбрать случайно (взгляд должен быть у самой кнопки, удержание дольше). */
+const CAREFUL_IDS = new Set(['back', 'confirm', 'undo', 'new', 'color', 'level-up']);
+
+/** Можно ли ещё замедлить: при слежении — огонёк и время до выбора, иначе — время взгляда. */
+function canSlower(): boolean {
+  if (profile.select === 'pursuit') return profile.light !== 'calm' || (profile.holdManual ?? profile.purHold) < 1200;
+  return profile.speed !== 'slow';
+}
+
+/**
+ * «Подтвердить» и «Назад» выбираются, только если взгляд у самой кнопки.
+ * Допуск — по точности карты этого игрока: точнее карта — уже допуск (от 140 до 350 px).
+ */
+function nearTolerance(): number {
+  const e = calibrator.ready ? calibrator.errorP80() : NaN;
+  return Number.isFinite(e) && e > 0 ? Math.round(Math.min(350, Math.max(140, 1.5 * e))) : 200;
+}
+
 /** Насколько можно ошибаться, чтобы текущие плитки всё ещё уверенно выбирались. */
 function tolerablePx() {
   const b = tileBox(tilesGeometry(innerWidth, innerHeight, profile.side), profile.size);
@@ -1267,13 +1333,14 @@ function halvesScreen(summaryHtml: string, left: [string, string], right: [strin
   wrap.append(a, b);
   const sum = el('div', 'summary');
   sum.innerHTML = summaryHtml;
-  if (!settings.mouse) {
-    const row = el('div');
-    row.style.marginTop = '8px';
-    row.append(sendButton(), ' ', downloadButton());
-    sum.append(row);
-  }
   app.append(wrap, sum);
+  // кнопки данных для помощника — маленькие, в углу экрана, не поверх «Продолжить» и света;
+  // на узком экране их нет совсем
+  if (!settings.mouse) {
+    const row = el('div', 'helper-tools');
+    row.append(sendButton(), ' ', downloadButton());
+    app.append(row);
+  }
   const gt = new GazeTargets();
   gt.sel.opts.dwellMs = Math.max(dwellMs(), 1500);
   gt.sel.opts.snapPx = 60;
@@ -1514,7 +1581,7 @@ function showTilesGame() {
   // партия и шаг выбора переживают перерисовку экрана (смена размера окна, перекалибровку):
   // пауза не снимается сама, выбранная фигура не теряется
   if (!tilesSession) {
-    const c = new GameController({ needsZoom: () => false, save: (pgn) => storage.set(SAVE_KEY, pgn) }, storage.get(SAVE_KEY) || undefined, profile.playing);
+    const c = new GameController({ needsZoom: () => false, save: saveGame }, storage.get(SAVE_KEY) || undefined, profile.playing);
     tilesSession = {
       ctl: c,
       flow: new TileFlow(c),
@@ -1635,7 +1702,7 @@ function showTilesGame() {
   setDwell();
   // спокойный темп: полоска света обходит рамку плитки за 4 с
   // одна спокойная скорость: свет по рамке блока 200 px/с, у краёв экрана свет идёт ~115 px/с во всю ширину
-  const pur = new PursuitSelector({ periodMs: CIRCLE_MS, windowMs: 3000, minScore: profile.purMin, holdMs: profile.holdManual ?? profile.purHold, edgeMin: profile.edgeMin, edgeFlat: profile.edgeFlat });
+  const pur = new PursuitSelector({ periodMs: CIRCLE_MS, windowMs: 3000, minScore: profile.purMin, holdMs: profile.holdManual ?? profile.purHold, edgeMin: profile.edgeMin, edgeFlat: profile.edgeFlat, nearPx: nearTolerance() });
   // подстройка строгости: ошибочный выбор (сразу «Назад») — строже; долго не выходит выбрать — мягче
   let lastPick: { id: string; t: number } | null = null;
   let struggleSince = performance.now();
@@ -1868,6 +1935,8 @@ function showTilesGame() {
       help = ph === 'confirm' ? T.confirmLine : `Следите глазами за светом, который медленно идёт по рамке вокруг нужного блока, — она станет светло-зелёной, а при выборе тёмно-зелёной. ${what}`;
       if (ph === 'bot' && !T.botFailed) help = 'Подождите несколько секунд.';
       if (ph === 'piece' && flow.showingLikely) help = before + ' ' + help.split('. ')[0] + '.';
+      // итог партии остаётся на экране: сводка и короткая подсказка про свет
+      if (ph === 'over') help = `${before} Следите за светом вокруг нужного блока.`;
     }
     if (flow.awaitGo) {
       step = 'Ваш ход. Думайте сколько нужно.';
@@ -1888,7 +1957,7 @@ function showTilesGame() {
         return { id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'hline' as const, hw: r.width / 2 - 150, hh: 0, dir: 1, phase: p.phase, strict: true, periodMs: (4 * (r.width / 2 - 150) * 1000) / EDGE_SPEED, rect: r, p };
       }
       // маленький медленный круг в центре цели: одинаковый размер и скорость во всех плитках
-      return { id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'rect' as const, ...framePath(r, p.el.classList.contains('sector') ? 16 : 9), ...(p.periodMs ? { periodMs: p.periodMs } : {}), dir: p.dir, phase: p.phase, careful: p.id === 'back', rect: r, p };
+      return { id: p.id, cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: 0, shape: 'rect' as const, ...framePath(r, p.el.classList.contains('sector') ? 16 : 9), ...(p.periodMs ? { periodMs: p.periodMs } : {}), dir: p.dir, phase: p.phase, careful: CAREFUL_IDS.has(p.id), near: { left: r.left, top: r.top, right: r.right, bottom: r.bottom }, rect: r, p };
     });
   }
   (window as any).__purTg = () => purTargets().map((tg) => { const d = pur.dot(tg, performance.now()); const b = tg.p.dot.getBoundingClientRect(); return [tg.id, Math.round(d.x), Math.round(d.y), Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2), tg.p.dot.isConnected]; });
@@ -2130,6 +2199,16 @@ function showTilesGame() {
         break;
       }
       case 'slower': {
+        if (profile.select === 'pursuit') {
+          // при слежении «медленнее» — спокойный огонёк и дольше держать взгляд до выбора
+          profile.light = 'calm';
+          const cur = profile.holdManual ?? profile.purHold;
+          profile.holdManual = cur < 800 ? 800 : 1200;
+          pur.opts.holdMs = profile.holdManual;
+          saveProf();
+          if (flow.breakOffer) flow.breakOffer.slower = canSlower();
+          break;
+        }
         const i = SPEEDS.indexOf(speed());
         if (i > 0) profile.speed = SPEEDS[i - 1].id;
         saveProf();
@@ -2299,7 +2378,7 @@ function showTilesGame() {
     play.lastOffer = now;
     if (reason === 'time') play.activeMs = 0;
     aborts.length = 0;
-    flow.openBreak({ reason, slower: profile.speed !== 'slow', bigger: biggerSize(profile.size) !== null });
+    flow.openBreak({ reason, slower: canSlower(), bigger: biggerSize(profile.size) !== null });
   }
 
   render();
@@ -2310,6 +2389,7 @@ function showTilesGame() {
   let peak = 0;
   let blinkStart: number | null = null;
   let blinkFocus: string | null = null;
+  let blinkNear = false;
   // ---------- взгляд на доску выбирает, какие варианты показать справа ----------
   function watchBoard(s: GazeSample, st: string) {
     if (flow.big || st !== 'thinking' || !s.point || ctl.phase !== 'piece' || (flow.step !== 'type' && flow.step !== 'move')) {
@@ -2442,7 +2522,8 @@ function showTilesGame() {
     const f = pursuitOn ? pur.focused : gt.sel.focused;
     if (f !== lastFocus) {
       // удержание набралось больше чем наполовину и сорвалось — признак усталости
-      if (lastFocus && peak > 0.5) aborts.push(s.t);
+      // (удачный выбор — не срыв: после него подсветка тоже сбрасывается)
+      if (lastFocus && peak > 0.5 && !purFire && !fire) aborts.push(s.t);
       lastFocus = f;
       focusSince = s.t;
       peak = 0;
@@ -2485,11 +2566,12 @@ function showTilesGame() {
     // выбор медленным морганием: плитка должна быть выделена хотя бы полсекунды до моргания
     // при слежении за точкой: закрыть глаза на секунду в шаге «Сделать ход?» — подтвердить
     if (profile.blink && pursuitOn && ctl.phase === 'confirm' && !headBad && !purPending) {
-      if (s.status === 'blink') blinkStart ??= s.t;
+      // моргание засчитывается, только если перед ним взгляд был у «Подтвердить»
+      if (s.status === 'blink') { if (blinkStart === null) { blinkStart = s.t; blinkNear = pur.nearOk('confirm', s.t); } }
       else if (blinkStart !== null) {
         const dur = s.t - blinkStart;
         blinkStart = null;
-        if (s.status === 'ok' && dur >= 800 && dur <= 2500) {
+        if (s.status === 'ok' && blinkNear && dur >= 800 && dur <= 2500) {
           onActivate('confirm', null);
           return;
         }
@@ -2521,8 +2603,13 @@ function showTilesGame() {
   T.render = render;
   // смена размера окна перестраивает экран, но партия, шаг и пауза сохраняются;
   // если уже открыт другой экран (калибровка), ничего не делаем
-  addEventListener('resize', () => gen === T.gen && root.isConnected && showTilesGame(), { once: true });
+  // прежняя подписка снимается: при каждой смене экрана — одна, а не всё больше
+  if (tilesResize) removeEventListener('resize', tilesResize);
+  tilesResize = () => { tilesResize = null; if (gen === T.gen && root.isConnected) showTilesGame(); };
+  addEventListener('resize', tilesResize, { once: true });
 }
+let tilesResize: (() => void) | null = null;
+let boardResize: (() => void) | null = null;
 
 function showGame() {
   if (settings.ui === 'tiles') return showTilesGame();
@@ -2571,7 +2658,7 @@ function showGame() {
     return dmin * gameLayout().cell < 2.2 * calibrator.errorP80();
   };
   const ctl = new GameController(
-    { needsZoom, save: (pgn) => storage.set(SAVE_KEY, pgn) },
+    { needsZoom, save: saveGame },
     storage.get(SAVE_KEY) || undefined,
   );
   (window as any).__game = ctl;
@@ -2727,10 +2814,9 @@ function showGame() {
   });
   quads.forEach((q, i) => (q.onclick = () => ctl.targets().includes(`quad:${i}`) && onActivate(`quad:${i}`, null)));
 
-  addEventListener('resize', () => {
-    place();
-    render();
-  });
+  if (boardResize) removeEventListener('resize', boardResize);
+  boardResize = () => { if (!root.isConnected) { removeEventListener('resize', boardResize!); boardResize = null; return; } place(); render(); };
+  addEventListener('resize', boardResize);
   place();
   render();
 

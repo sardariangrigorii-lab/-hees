@@ -182,7 +182,7 @@ export class GameController {
         this.selected = this.dest = null;
         this.promotion = null;
         this.zoom = null;
-        this.opts.save?.(this.game.pgn());
+        this.persist();
         this.afterPosition();
         return { moved: this.phase === 'bot' };
       }
@@ -207,6 +207,14 @@ export class GameController {
     return { moved: false };
   }
 
+  /** Запись партии с итогом: «1-0», «0-1», «1/2-1/2» или «*», пока партия идёт (и после отмены решающего хода). */
+  private persist() {
+    const g = this.game;
+    const res = g.isCheckmate() ? (g.turn() === 'w' ? '0-1' : '1-0') : g.isDraw() || g.isStalemate() ? '1/2-1/2' : '*';
+    g.setHeader('Result', res);
+    this.opts.save?.(g.pgn());
+  }
+
   /** Можно ли вернуть свой последний ход (вместе с ответом бота). */
   canUndo(): boolean {
     // есть что возвращать, только если игрок уже сам ходил (за чёрных первым ходит бот)
@@ -223,7 +231,7 @@ export class GameController {
     this.selected = this.dest = null;
     this.promotion = null;
     this.zoom = null;
-    this.opts.save?.(this.game.pgn());
+    this.persist();
     this.afterPosition();
     this.message = 'Ход возвращён. Ваш ход.';
     return true;
@@ -244,7 +252,7 @@ export class GameController {
       return; // поздний ответ бота для уже другой позиции (после отмены хода) — пропускаем
     }
     this.lastMove = { from: r.from, to: r.to };
-    this.opts.save?.(this.game.pgn());
+    this.persist();
     this.afterPosition();
     if (this.phase === 'piece') this.message = `${this.player === 'w' ? 'Чёрные' : 'Белые'}: ${r.san}. Ваш ход.`;
   }

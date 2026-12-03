@@ -176,8 +176,10 @@ svg.arrow { position: absolute; inset: 0; width: 100%; height: 100%; pointer-eve
 
 /* «думаю»: игрок смотрит на доску, плитки ждут */
 .thinking-badge { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); padding: 6px 14px; border-radius: 10px;
-  background: rgba(23, 27, 34, .78); color: var(--fg); font-size: 16px; opacity: 0; transition: opacity .4s; pointer-events: none; }
+  background: rgba(23, 27, 34, .88); color: #fff; font-size: 16px; font-weight: 600; opacity: 0; transition: opacity .4s; pointer-events: none; }
 .viewport.thinking .thinking-badge { opacity: 1; }
+/* на узком экране плашка закрывала бы фигуры — там это уже написано в подсказке над плитками */
+@media (max-aspect-ratio: 1/1), (max-width: 700px) { .thinking-badge { display: none; } }
 .tiles-side.thinking .tile { opacity: .6; }
 
 @media (prefers-reduced-motion: reduce) {
@@ -363,3 +365,9 @@ button.sector { font: inherit; color: inherit; padding: 0; margin: 0; cursor: po
 .head-mini.bad .head-dot { background: #c0392b; }
 .room-warn { font-size: clamp(20px, 2.4vw, 28px); font-weight: 700; color: #9a2b1f; background: #fdecea; border-radius: 14px; padding: 12px 18px; }
 .tiles-status:has(> .head-mini:not([hidden])) { padding-right: 76px; }
+.save-warn { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); z-index: 60; max-width: min(720px, 92vw); background: #fdecea; color: #9a2b1f; border: 2px solid #c0392b; border-radius: 12px; padding: 10px 16px; font-size: 18px; font-weight: 700; pointer-events: none; }
+.cam-warn { position: fixed; inset: 0; z-index: 70; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: rgba(255,255,255,.94); color: #15181c; font-size: clamp(20px, 2.4vw, 28px); text-align: center; padding: 24px; }
+.cam-warn-title { font-size: clamp(32px, 5vw, 56px); font-weight: 800; color: #9a2b1f; }
+.helper-tools { position: fixed; right: 8px; bottom: 8px; z-index: 30; opacity: .75; }
+.helper-tools .help { font-size: 13px; padding: 6px 10px; }
+@media (max-width: 900px), (max-height: 600px) { .helper-tools { display: none; } }

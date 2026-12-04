@@ -60,6 +60,15 @@ export class UciWorkerEngine implements Engine {
   private queue: Promise<unknown> = Promise.resolve();
   private listener: ((line: string) => void) | null = null;
   private ready: Promise<void>;
+  private failed: Error | null = null;
+  private rejectPending: ((reason: Error) => void) | null = null;
+  get unavailable() { return this.failed !== null; }
+
+  private fail(reason: Error) {
+    this.failed = reason;
+    this.rejectPending?.(reason);
+    this.worker.terminate();
+  }
 
   constructor(url: string) {
     this.worker = new Worker(url);
@@ -67,15 +76,21 @@ export class UciWorkerEngine implements Engine {
       const text = String(e.data);
       for (const line of text.split('\n')) if (line) this.listener?.(line);
     };
+    this.worker.onerror = () => this.fail(new Error('Stockfish не загрузился'));
     this.ready = this.cmdWait('uci', (l) => l === 'uciok').then(() => this.cmdWait('isready', (l) => l === 'readyok'));
+    void this.ready.catch(() => undefined);
   }
 
   private cmdWait(cmd: string, done: (l: string) => boolean, onLine?: (l: string) => void): Promise<void> {
-    return new Promise((resolve) => {
+    if (this.failed) return Promise.reject(this.failed);
+    return new Promise((resolve,reject) => {
+      const timeout = setTimeout(() => this.fail(new Error('Stockfish не ответил вовремя')), 30000);
+      const clear = () => { clearTimeout(timeout); this.listener = null; this.rejectPending = null; };
+      this.rejectPending = reason => { clear(); reject(reason); };
       this.listener = (l) => {
         onLine?.(l);
         if (done(l)) {
-          this.listener = null;
+          clear();
           resolve();
         }
       };

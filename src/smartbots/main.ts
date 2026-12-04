@@ -63,9 +63,11 @@ const STYLE_LABELS: Record<string,string> = { tigra:'Атака', professor:'П�
 const personaPiece = (id: string): PieceSymbol => ({ tigra:'n', professor:'b', beton:'r', trickster:'n', turbo:'q', babushka:'r', chaos:'p', mirror:'k' } as Record<string,PieceSymbol>)[id] ?? 'k';
 
 function header(): HTMLElement {
-  return h(`<header class="sb-head"><a href="../academy/" class="brand">← Шахматная академия</a>
-    <span class="rating" title="Рейтинг в этом браузере">${profile.ratedGames < 5 ? 'Стартовый рейтинг' : 'Ваш рейтинг'} · ${ratingShown()}</span></header>`);
+  return h(`<header class="topbar"><a href="../academy/" class="back" aria-label="Шахматная академия">‹</a><a href="./" class="title">Игра с ботом</a>
+    <span class="chip" title="${profile.ratedGames < 5 ? 'Стартовый рейтинг' : 'Ваш рейтинг'}">★ ${ratingShown()}</span></header>`);
 }
+
+const PERSONA_COLOR: Record<string, string> = { tigra: '#8f3b2b', professor: '#2f5d7a', beton: '#5b5b55', trickster: '#6a3f86', turbo: '#a06a12', babushka: '#3d6b47', chaos: '#8a2f5e', mirror: '#4a5a6a' };
 
 function screen(...children: (HTMLElement | null)[]) {
   app.innerHTML = '';
@@ -88,76 +90,131 @@ function opponentCard(o: Opponent, tag?: string): HTMLElement {
 }
 
 // --- Главная -----------------------------------------------------------------------
-function home() {
-  const saved = loadGame();
-  const parts: HTMLElement[] = [];
-  if (assignmentNotice) parts.push(h(`<p class="card" role="status">${assignmentNotice}</p>`));
-  if (saved) {
-    const p = personaById(saved.personaId);
-    const b = h(`<section class="card"><h2>Недоигранная партия</h2>
-      <p>${saved.source === 'assignment' ? 'Задание тренера · ' : ''}${esc(p.name)}, уровень ${saved.levelId} · вы за ${saved.color === 'w' ? 'белых' : 'чёрных'}${saved.lastMoveSan ? ` · последний ход ${esc(saved.lastMoveSan)}` : ''}</p>
-      <button class="primary" data-act="resume">Продолжить</button></section>`);
-    b.querySelector('[data-act=resume]')!.addEventListener('click', () => void resumeGame(saved));
-    parts.push(b);
-  }
-  const active = Object.values(tasks).filter((t) => t.status === 'active')
-    .sort((a, b) => (a.assignment.deadline ?? '9999') < (b.assignment.deadline ?? '9999') ? -1 : 1);
-  if (active.length) {
-    const sec = h(`<section class="card"><h2>Задания от тренера</h2></section>`);
-    for (const t of active) {
-      const a = t.assignment;
-      const row = h(`<div class="task"><div><b>${esc(a.title)}</b><div class="muted">${esc(a.coach)}${a.deadline ? ` · до ${esc(a.deadline)}` : ''}</div>
-        <div>${esc(taskProgressText(t))}</div>${a.comment ? `<div class="muted">«${esc(a.comment)}»</div>` : ''}</div>
-        <button class="primary">Играть</button></div>`);
-      row.querySelector('button')!.addEventListener('click', () => pregame(resolveOpponent({ profile, task: t, today: today() })));
-      sec.appendChild(row);
-    }
-    parts.push(sec);
-  }
-  const rec = resolveOpponent({ profile, today: today() });
-  const free = h(`<section class="card lobby-hero"><div class="hero-copy"><h1>Игра с ботом</h1><p>Сыграйте с рекомендованным соперником или выберите свой стиль партии.</p></div></section>`);
-  free.appendChild(opponentCard(rec, relativeTag(levelById(rec.levelId).targetElo, profile.rating.r)));
-  const btns = h(`<div class="row"><button class="primary" data-act="go">Начать партию</button><button data-act="choose">Выбрать соперника</button></div>`);
-  btns.querySelector('[data-act=go]')!.addEventListener('click', () => void startGame(rec));
-  btns.querySelector('[data-act=choose]')!.addEventListener('click', () => choose(rec));
-  free.appendChild(btns);
-  parts.push(free);
+function sheet(title: string, body: HTMLElement) {
+  const dlg = h(`<dialog class="sheet"><div class="sheet-head"><h2>${esc(title)}</h2><button class="ic-btn" aria-label="Закрыть">✕</button></div></dialog>`) as HTMLDialogElement;
+  dlg.appendChild(body);
+  dlg.querySelector('.ic-btn')!.addEventListener('click', () => dlg.close());
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+  dlg.onclose = () => dlg.remove();
+  document.body.append(dlg);
+  dlg.showModal();
+  return dlg;
+}
 
-  const done = Object.values(tasks).filter((t) => t.status !== 'active');
+function settingsSheet() {
   const set = profile.settings;
-  const settings = h(`<section class="card"><h2>Настройки</h2>
-    <label>Скорость бота <select data-k="speed"><option value="fast">быстро</option><option value="normal">обычно</option><option value="alive">как живой</option></select></label>
-    <label><input type="checkbox" data-k="ledMode"> Режим «огоньков»: ход бота показывают клетки, фигуру бота переставляете вы (как на смарт-доске с датчиками)</label>
-    <label><input type="checkbox" data-k="softHand"> «Мягкая рука»: бот чуть ослабевает, если сильно выигрывает (партии не идут в рейтинг)</label>
-    </section>`);
-  const sel = settings.querySelector('select')!;
-  sel.value = set.speed;
-  sel.addEventListener('change', () => { set.speed = sel.value as typeof set.speed; persist(); });
+  const body = h(`<div class="sheet-body">
+    <div class="set-row"><span>Скорость бота</span><div class="segs" data-k="speed"><button class="seg" data-v="fast">Быстро</button><button class="seg" data-v="normal">Обычно</button><button class="seg" data-v="alive">Как человек</button></div></div>
+    <label class="switch"><input type="checkbox" data-k="ledMode"><span><b>Огоньки</b><small>Ход бота горит на клетках, его фигуру двигаете вы</small></span></label>
+    <label class="switch"><input type="checkbox" data-k="softHand"><span><b>Мягкая рука</b><small>Бот поддаётся, если сильно выигрывает. Без рейтинга</small></span></label>
+    <a class="sheet-link" href="coach.html">Кабинет тренера →</a>
+    <p class="muted small">Движок Stockfish 19 Lite. Рейтинг хранится в этом браузере.</p></div>`);
+  const segs = body.querySelector('[data-k=speed]')!;
+  const mark = () => segs.querySelectorAll<HTMLElement>('.seg').forEach((b) => b.classList.toggle('on', b.dataset.v === set.speed));
+  segs.querySelectorAll<HTMLElement>('.seg').forEach((b) => b.addEventListener('click', () => { set.speed = b.dataset.v as typeof set.speed; persist(); mark(); }));
+  mark();
   for (const k of ['ledMode', 'softHand'] as const) {
-    const cb = settings.querySelector(`[data-k=${k}]`) as HTMLInputElement;
+    const cb = body.querySelector(`[data-k=${k}]`) as HTMLInputElement;
     cb.checked = set[k];
     cb.addEventListener('change', () => { set[k] = cb.checked; persist(); });
   }
-  parts.push(settings);
+  sheet('Настройки', body);
+}
 
-  if (profile.history.length || done.length) {
-    const hist = h(`<section class="card"><h2>История</h2><ul class="hist"></ul></section>`);
-    const ul = hist.querySelector('ul')!;
-    for (const g of profile.history.slice(0, 12)) {
-      const li = h(`<li><span>${g.date.slice(5)} · ${esc(personaById(g.personaId).name)} ур. ${g.levelId} · ${esc(g.resultText)}</span>
-        <span class="muted">${g.source === 'assignment' ? 'задание' : g.source === 'training' ? 'тренировка' : 'свободная'}${g.helpUsed ? ' · с помощью' : ''}${g.rated ? ` · ${g.ratingAfter - g.ratingBefore >= 0 ? '+' : ''}${g.ratingAfter - g.ratingBefore}` : ''}</span></li>`);
-      if (g.moments.length) {
-        const b = h(`<button class="link">разбор</button>`);
-        b.addEventListener('click', () => review(g));
-        li.appendChild(b);
-      }
-      ul.appendChild(li);
+function historySheet() {
+  const done = Object.values(tasks).filter((t) => t.status !== 'active');
+  const body = h(`<div class="sheet-body"><ul class="hist"></ul></div>`);
+  const ul = body.querySelector('ul')!;
+  if (!profile.history.length && !done.length) ul.appendChild(h(`<li class="muted">Здесь появятся ваши партии.</li>`));
+  for (const g of profile.history.slice(0, 20)) {
+    const d = g.ratingAfter - g.ratingBefore;
+    const li = h(`<li><span class="res ${g.score === 1 ? 'win' : g.score === 0 ? 'loss' : 'draw'}">${g.score === 1 ? 'Победа' : g.score === 0 ? 'Поражение' : 'Ничья'}</span>
+      <span>${esc(personaById(g.personaId).name)} · ур. ${g.levelId}</span><span class="muted">${g.rated ? `${d >= 0 ? '+' : ''}${d}` : ''}</span></li>`);
+    if (g.moments.length) {
+      const b = h(`<button class="link">Разбор</button>`);
+      b.addEventListener('click', () => { document.querySelector<HTMLDialogElement>('dialog.sheet')?.close(); review(g); });
+      li.appendChild(b);
     }
-    for (const t of done) ul.appendChild(h(`<li><span>Задание «${esc(t.assignment.title)}»: ${t.status === 'done' ? 'выполнено' : 'серия сыграна'}</span><span class="muted">${esc(taskProgressText(t))}</span></li>`));
-    parts.push(hist);
+    ul.appendChild(li);
   }
-  parts.push(h(`<p class="foot muted">Ходы анализирует Stockfish 19 Lite. Рейтинг и история сохраняются в этом браузере. <a href="coach.html">Кабинет тренера (ссылка-задание)</a></p>`));
-  screen(...parts);
+  for (const t of done) ul.appendChild(h(`<li><span class="res">${t.status === 'done' ? 'Задание ✓' : 'Задание'}</span><span>${esc(t.assignment.title)}</span><span class="muted">${esc(taskProgressText(t))}</span></li>`));
+  sheet('Мои партии', body);
+}
+
+const SHORT_TIME: Record<TimeControl, string> = { none: '∞ Без часов', '10+5': '10 мин', '5+3': '5 мин', '3+2': '3 мин' };
+
+function home() {
+  const saved = loadGame();
+  const rec = resolveOpponent({ profile, today: today() });
+  const o: Opponent = { ...rec, color: profile.lastFree?.color ?? 'w' };
+  const wrap = h(`<section class="lobby">
+    <div class="lobby-board">
+      <div class="opp-strip"></div>
+      <div class="board-host"></div>
+    </div>
+    <div class="lobby-side">
+      <div class="banners"></div>
+      <button class="play" data-act="play">Играть</button>
+      <div class="segs" data-k="color"><button class="seg" data-v="w">♔ Белые</button><button class="seg" data-v="b">♚ Чёрные</button><button class="seg" data-v="random">⟳ Случайно</button></div>
+      <div class="segs" data-k="time">${(['none', '10+5', '5+3'] as TimeControl[]).map((t) => `<button class="seg" data-v="${t}">${SHORT_TIME[t]}</button>`).join('')}</div>
+      <div class="level-row"><span class="lbl">Сила</span><div class="stepper"><button data-d="-1" aria-label="Слабее">−</button><div><b data-level></b><small data-tag></small></div><button data-d="1" aria-label="Сильнее">+</button></div></div>
+      <div class="rail" aria-label="Соперники"></div>
+      <div class="minor"><button class="ic-wide" data-act="help"></button><button class="ic-btn" data-act="hist" aria-label="Мои партии">☰</button><button class="ic-btn" data-act="set" aria-label="Настройки">⚙︎</button></div>
+    </div></section>`);
+  const banners = wrap.querySelector('.banners')!;
+  if (assignmentNotice) banners.appendChild(h(`<div class="banner warn" role="status">${esc(assignmentNotice)}</div>`));
+  if (saved) {
+    const b = h(`<button class="banner"><span>▶</span><span><b>Продолжить партию</b><small>${esc(personaById(saved.personaId).name)} · ур. ${saved.levelId}${saved.lastMoveSan ? ` · ${esc(saved.lastMoveSan)}` : ''}</small></span></button>`);
+    b.addEventListener('click', () => void resumeGame(saved));
+    banners.appendChild(b);
+  }
+  for (const t of Object.values(tasks).filter((x) => x.status === 'active')) {
+    const b = h(`<button class="banner task-b"><span>★</span><span><b>${esc(t.assignment.title)}</b><small>${esc(t.assignment.coach)} · ${esc(taskProgressText(t))}</small></span></button>`);
+    b.addEventListener('click', () => pregame(resolveOpponent({ profile, task: t, today: today() })));
+    banners.appendChild(b);
+  }
+  const draw = () => {
+    const p = personaById(o.personaId);
+    const l = levelById(o.levelId);
+    wrap.querySelector('.opp-strip')!.innerHTML = `<span class="ava" style="--c:${PERSONA_COLOR[p.id] ?? '#555'}">${pieceArt(personaPiece(p.id), 'w')}</span>
+      <div><b>${esc(p.name)}</b><small>${esc(STYLE_LABELS[p.id] ?? '')} · уровень ${l.id}</small></div><span class="lvl-chip">${relativeTag(l.targetElo, profile.rating.r)}</span>`;
+    const chess = new Chess();
+    renderBoard(wrap.querySelector('.board-host')!, chess, o.color === 'b', {}, () => void startGame({ ...o }));
+    wrap.querySelector('[data-level]')!.textContent = String(l.id);
+    wrap.querySelector('[data-tag]')!.textContent = l.id === 20 ? 'максимум' : `≈ ${l.targetElo}`;
+    for (const seg of wrap.querySelectorAll<HTMLElement>('.segs[data-k] .seg')) {
+      const k = (seg.parentElement as HTMLElement).dataset.k as 'color' | 'time';
+      seg.classList.toggle('on', o[k] === seg.dataset.v);
+    }
+    for (const r of wrap.querySelectorAll<HTMLElement>('.r-item')) r.classList.toggle('on', r.dataset.p === o.personaId);
+    wrap.querySelector('[data-act=help]')!.textContent = o.help === 'friendly' ? '💡 Подсказки: да' : '💡 Подсказки: нет';
+  };
+  for (const seg of wrap.querySelectorAll<HTMLElement>('.segs[data-k] .seg')) {
+    seg.addEventListener('click', () => {
+      const k = (seg.parentElement as HTMLElement).dataset.k as 'color' | 'time';
+      (o as unknown as Record<string, string>)[k] = seg.dataset.v!;
+      draw();
+    });
+  }
+  wrap.querySelectorAll<HTMLElement>('.stepper button').forEach((b) => b.addEventListener('click', () => {
+    o.levelId = Math.max(1, Math.min(20, o.levelId + Number(b.dataset.d)));
+    draw();
+  }));
+  const rail = wrap.querySelector('.rail')!;
+  for (const p of PERSONAS) {
+    const locked = p.id === 'mirror' && profile.style.moves < 30;
+    if (locked) continue;
+    const b = h(`<button class="r-item" data-p="${p.id}"><span class="ava" style="--c:${PERSONA_COLOR[p.id] ?? '#555'}">${pieceArt(personaPiece(p.id), 'w')}</span><b>${esc(p.name.split(' ')[0])}</b><small>${esc(STYLE_LABELS[p.id] ?? '')}</small></button>`);
+    b.addEventListener('click', () => { o.personaId = p.id; draw(); });
+    rail.appendChild(b);
+  }
+  wrap.querySelector('[data-act=play]')!.addEventListener('click', () => void startGame({ ...o }));
+  wrap.querySelector('[data-act=help]')!.addEventListener('click', () => { o.help = o.help === 'friendly' ? 'solo' : 'friendly'; draw(); });
+  wrap.querySelector('[data-act=hist]')!.addEventListener('click', historySheet);
+  wrap.querySelector('[data-act=set]')!.addEventListener('click', settingsSheet);
+  draw();
+  screen(wrap);
+  wrap.querySelector('.r-item.on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
 }
 
 // --- Выбор соперника ---------------------------------------------------------------

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Калибровка стола</title>
+<link rel="icon" href="../player-20261128-063/icon.svg">
+<style>
+:root{color-scheme:dark;--ink:#f7ecdb;--dim:#cfbda5;--gold:#e5b97e;--ok:#7fd8a8;--warn:#ffcd90}
+*{box-sizing:border-box}
+body{min-height:100vh;margin:0;color:var(--ink);font:16px/1.5 system-ui,sans-serif;background:radial-gradient(ellipse at 50% 0%,#3b2a1e 0%,transparent 55%),#151210}
+main{max-width:760px;margin:auto;padding:18px 16px 48px}
+header{display:flex;align-items:center;gap:12px;border-bottom:1px solid #b98b5347;padding-bottom:12px}
+header a{color:var(--gold);text-decoration:none;font-family:Georgia,serif;font-size:1.1rem}
+h1{font:normal clamp(1.9rem,6vw,2.8rem)/1.1 Georgia,serif;margin:22px 0 8px}
+p{margin:0}
+.lead{color:var(--dim);max-width:60ch}
+.status{margin:18px 0;border:1px solid #ad8b6280;border-radius:14px;background:#211b16;padding:16px 18px;display:flex;gap:12px;align-items:center}
+.status .dot{flex:none;width:14px;height:14px;border-radius:50%;background:var(--warn)}
+.status.ok .dot{background:var(--ok)}
+.status b{display:block;font-size:1.05rem}
+.status small{color:var(--dim)}
+.cam{position:relative;border:1px solid #ad8b6280;border-radius:14px;overflow:hidden;background:#0c0a09;aspect-ratio:4/3}
+.cam canvas{display:block;width:100%;height:100%}
+.cam .pill{position:absolute;top:10px;inset-inline-start:10px;background:#000a;border:1px solid #ffffff30;border-radius:99px;padding:4px 10px;font-size:.85rem}
+.line{min-height:3em;margin:12px 2px;color:#f0dfc9}
+.line.ok{color:var(--ok);font-weight:650}
+.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+button,.btn{font:inherit;font-weight:650;border-radius:10px;padding:12px 16px;min-height:48px;cursor:pointer;border:1px solid #9a7956;background:transparent;color:var(--ink);text-decoration:none;display:inline-flex;align-items:center}
+.primary{background:#efc78e;border-color:#efc78e;color:#292016}
+.primary:hover{background:#ffdfb1}
+.danger{color:#ffb4a0;border-color:#8a4a3a}
+:focus-visible{outline:2px solid #fbd19d;outline-offset:3px}
+.how{margin-top:26px;color:var(--dim);font-size:.95rem}
+.how li{margin:4px 0}
+dialog{background:#fff;color:#111;border:0;border-radius:12px;max-width:min(720px,94vw)}
+#marker-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:16px;margin:12px 0}
+#marker-grid figure{margin:0;text-align:center}#marker-grid canvas{width:100%;max-width:220px;image-rendering:pixelated}
+dialog button{color:#111;border-color:#999}
+@media print{body>*:not(dialog){display:none}dialog{position:static;box-shadow:none}dialog button{display:none}}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<header><a id="back" href="../">← <span data-t="academy">Шахматная академия</span></a></header>
+<h1 data-t="title">Калибровка стола</h1>
+<p class="lead" data-t="lead">Камера находит четыре угловые метки доски и запоминает, где стоит доска. Калибровка сохраняется в настройках этого устройства, повторять её нужно только если доску или планшет сдвинули.</p>
+
+<div class="status" id="status" role="status"><span class="dot" aria-hidden="true"></span><span><b id="status-title"></b><small id="status-sub"></small></span></div>
+
+<div class="cam" id="cam" hidden><canvas id="cv" width="640" height="480"></canvas><span class="pill" id="pill"></span></div>
+<video id="vid" playsinline muted hidden></video>
+<p class="line" id="line" aria-live="polite"></p>
+
+<div class="actions">
+  <button class="primary" id="start"></button>
+  <a class="btn primary" id="continue" hidden data-t="continue">Продолжить</a>
+  <button id="flip" hidden data-t="flip">Сменить камеру</button>
+  <button id="markers" data-t="markers">Лист угловых меток</button>
+  <button class="danger" id="reset" hidden data-t="reset">Сбросить калибровку</button>
+</div>
+
+<ol class="how">
+  <li data-t="how1">Положите угловые метки по углам игрового поля: 0 у a8, 1 у h8, 2 у h1, 3 у a1.</li>
+  <li data-t="how2">Закрепите планшет над доской так, чтобы все четыре метки были в кадре.</li>
+  <li data-t="how3">Нажмите «Начать калибровку» и подержите камеру неподвижно пару секунд.</li>
+</ol>
+</main>
+
+<dialog id="sheet"><h2 data-t="sheetTitle">Угловые метки доски</h2>
+<p data-t="sheetText">Печатайте без масштабирования. Центр каждой метки — у своего угла поля.</p>
+<div id="marker-grid"></div>
+<button id="print" data-t="print">Распечатать</button> <button id="close" data-t="close">Закрыть</button></dialog>
+
+<script src="../player-20261128-063/vendor/aruco/cv.js"></script>
+<script src="../player-20261128-063/vendor/aruco/aruco.js"></script>
+<script src="../player-20261128-063/board-lock.js?v=player-28b"></script>
+<script src="table-calibration.js"></script>
+<script src="calibration.js"></script>
+</body>
+</html>

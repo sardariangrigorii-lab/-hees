@@ -1,4 +1,5 @@
 import { pieceArt } from './pieces';
+import { calibrationUrl, calibrationWhen, loadTableCalibration } from './table';
 import { drawStatus } from './rules';
 // Демо «Смарт-шахматы: боты». Экранная доска играет роль смарт-доски.
 import { Chess, type PieceSymbol, type Move } from 'chess.js';
@@ -106,6 +107,7 @@ function settingsSheet() {
   const body = h(`<div class="sheet-body">
     <div class="set-row"><span>Скорость бота</span><div class="segs" data-k="speed"><button class="seg" data-v="fast">Быстро</button><button class="seg" data-v="normal">Обычно</button><button class="seg" data-v="alive">Как человек</button></div></div>
     <label class="switch"><input type="checkbox" data-k="ledMode"><span><b>Огоньки</b><small>Ход бота горит на клетках, его фигуру двигаете вы</small></span></label>
+    <a class="sheet-link calib-link" href="${calibrationUrl()}"></a>
     <label class="switch"><input type="checkbox" data-k="softHand"><span><b>Мягкая рука</b><small>Бот поддаётся, если сильно выигрывает. Без рейтинга</small></span></label>
     <a class="sheet-link" href="coach.html">Кабинет тренера →</a>
     <p class="muted small">Движок Stockfish 19 Lite. Рейтинг хранится в этом браузере.</p></div>`);
@@ -113,6 +115,9 @@ function settingsSheet() {
   const mark = () => segs.querySelectorAll<HTMLElement>('.seg').forEach((b) => b.classList.toggle('on', b.dataset.v === set.speed));
   segs.querySelectorAll<HTMLElement>('.seg').forEach((b) => b.addEventListener('click', () => { set.speed = b.dataset.v as typeof set.speed; persist(); mark(); }));
   mark();
+  const calib = loadTableCalibration();
+  const calibLink = body.querySelector('.calib-link')!;
+  calibLink.textContent = calib ? `Калибровка стола: ✓ ${calibrationWhen(calib)} →` : 'Калибровка стола: нужна для «Огоньков» →';
   for (const k of ['ledMode', 'softHand'] as const) {
     const cb = body.querySelector(`[data-k=${k}]`) as HTMLInputElement;
     cb.checked = set[k];
@@ -349,7 +354,23 @@ function makeBot(o: Opponent, seed: number) {
   });
 }
 
+/** Игра на физической доске («Огоньки») не запускается без сохранённой калибровки стола. */
+function calibrationGate(o: Opponent, fromSaved?: SavedGame) {
+  const body = h(`<div class="sheet-body">
+    <p>В режиме «Огоньки» вы играете на физической доске. Сначала откалибруйте стол: камера найдёт четыре угловые метки, и калибровка сохранится в настройках.</p>
+    <div class="gate-actions"><a class="btn primary" href="${calibrationUrl()}">Откалибровать стол</a>
+    <button class="btn" data-act="screen">Играть только на экране</button></div></div>`);
+  const dlg = sheet('Нужна калибровка стола', body);
+  body.querySelector('[data-act=screen]')!.addEventListener('click', () => {
+    profile.settings.ledMode = false;
+    persist();
+    dlg.close();
+    void startGame(o, fromSaved);
+  });
+}
+
 async function startGame(o: Opponent, fromSaved?: SavedGame) {
+  if (profile.settings.ledMode && !loadTableCalibration()) return calibrationGate(o, fromSaved);
   if (!fromSaved && loadGame() && !window.confirm('Начать новую партию? Текущая незавершённая партия будет заменена.')) return;
   const seed = fromSaved?.seed ?? Math.floor(Math.random() * 2 ** 31);
   const color = fromSaved?.color ?? (o.color === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : o.color);

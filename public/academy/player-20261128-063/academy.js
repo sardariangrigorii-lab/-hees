@@ -605,7 +605,13 @@
   function reportLock(now) {
     lockAt=now;
     const ticket=++lockNotice;
-    const text='Автокалибровка прошла успешно. Доска готова.';
+    // Сохраняем калибровку стола в настройках устройства (общая запись для академии и ботов).
+    let text='Автокалибровка прошла успешно. Доска готова.';
+    if (window.TableCalibration && corners.length===4) {
+      const pts=corners.map(p=>({x:p.x/1.25,y:p.y/1.25})), prev=TableCalibration.load();
+      if (prev && TableCalibration.moved(pts,prev)) text='Доска сдвинулась. Новая калибровка сохранена.';
+      TableCalibration.save(pts,{facingMode,camera:stream?.getVideoTracks()[0]?.label||''});
+    }
     $('calib-pill').textContent='✓ Доска готова';hint(text);
     if (pref('touch')) navigator.vibrate?.([180,90,180]);
     if (!voiceOn || muteAll) {spoken=true;return;}

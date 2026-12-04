@@ -118,6 +118,21 @@ try {
       }
     });
   }
+  await run('academy-entry-navigation',sizes.desktop,async page=>{
+    await mockDenied(page);
+    await open(page,'academy/methods/library/gaze.html');
+    await page.getByRole('link',{name:/Открыть инструкцию/}).click();
+    await page.getByRole('link',{name:/Открыть шахматы взглядом/}).click();
+    await page.locator('.start-big').waitFor();
+    assert.equal(await page.locator('.sample-square').count(),64);
+    const cells = await page.locator('.sample-square').evaluateAll(nodes=>nodes.map(el=>{const r=el.getBoundingClientRect();return Math.abs(r.width-r.height)}));
+    assert(Math.max(...cells)<1.5,'Illustrated board must keep square fields');
+    await page.getByRole('link',{name:/Доска WebEyeTrack/}).click();
+    await page.locator('#board [data-square=e2]').waitFor();
+    assert.equal(await page.evaluate(()=>window.__cameraDeniedChecks),0,'Opening the manual board requested the camera');
+    await page.getByRole('link',{name:/Режим с огоньками/}).click();
+    await page.locator('.start-big').waitFor();
+  });
   await run('start-camera-denied',sizes.desktop,async page=>{
     await mockDenied(page);
     await open(page,'');

@@ -56,6 +56,14 @@ jobs:
           path: dist
       - run: npx playwright install --with-deps chromium
       - run: node e2e/${{ matrix.script }}.mjs
+      - name: Verify academy links, camera fallback and responsive boards
+        if: matrix.script == 'play'
+        run: |
+          python3 -m http.server 4173 --bind 127.0.0.1 --directory dist > /tmp/gaze-preview.log 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl --retry 8 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:4173/ -o /dev/null
+          BASE_URL=http://127.0.0.1:4173/ node e2e/gaze-views.mjs
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

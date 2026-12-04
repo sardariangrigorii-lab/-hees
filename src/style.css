@@ -371,3 +371,72 @@ button.sector { font: inherit; color: inherit; padding: 0; margin: 0; cursor: po
 .helper-tools { margin-top: 8px; opacity: .8; }
 .helper-tools .help { font-size: 13px; padding: 6px 10px; }
 @media (max-width: 900px), (max-height: 600px) { .helper-tools { display: none; } }
+
+/* ================= оформление по аудиту (декабрь 2026) =================
+   Только вид: размеры целей, пути огоньков, скорость и логика выбора не меняются. */
+
+/* доска: мягкая тень вместо толстой чёрной рамки */
+.viewport { border-radius: 8px; box-shadow: 0 0 0 1px rgba(20, 23, 29, .22), 0 6px 20px rgba(20, 23, 29, .14); }
+/* четверти: тонкая белая линия с тёмной каймой вместо серых брусьев */
+body.light .sector { border: 3px solid rgba(255, 255, 255, .85); box-shadow: inset 0 0 0 1px rgba(20, 23, 29, .25); border-radius: 6px; }
+/* подпись четверти — в углу, мельче: фигуры под ней видно */
+.sector { align-items: flex-start; justify-content: flex-start; }
+.sector-label { margin: 8px; padding: 4px 10px; font-size: clamp(15px, 2.1vh, 22px); background: rgba(17, 20, 26, .72); }
+
+/* координаты читаются: крупнее, непрозрачные, свой цвет на светлой и тёмной клетке */
+.sq .coord { font-size: clamp(12px, 1.9vh, 16px); font-weight: 700; opacity: 1; left: 5px; bottom: 3px; }
+.sq.l .coord { color: #8a6a43; }
+.sq.d .coord { color: #f3ead6; }
+
+/* группы: белое кольцо отделяет цвет группы от дерева доски (оранжевый больше не сливается с тёмной клеткой) */
+.sq.grp0 { box-shadow: inset 0 0 0 3px #fff, inset 0 0 0 8px #2f6fd6; background-image: linear-gradient(rgba(47, 111, 214, .30), rgba(47, 111, 214, .30)); }
+.sq.grp1 { box-shadow: inset 0 0 0 3px #fff, inset 0 0 0 8px #e07b16; background-image: linear-gradient(rgba(224, 123, 22, .30), rgba(224, 123, 22, .30)); }
+/* выбранная фигура — тёмная рамка: не путается с оранжевой группой и при дальтонизме */
+.sq.sel { box-shadow: inset 0 0 0 5px #14171d, inset 0 0 0 999px rgba(255, 207, 74, .38); }
+/* угроза — красная рамка со штриховкой: отличается от оранжевой группы не только оттенком */
+.sq.threat { box-shadow: inset 0 0 0 5px #c0392b; background-image: repeating-linear-gradient(45deg, rgba(192, 57, 43, .18) 0 6px, transparent 6px 12px); }
+.sq.near { outline: 3px solid rgba(255, 207, 74, .9); }
+/* 1–2 варианта тоже синие и оранжевые, но обычным шрифтом */
+.tile.mark.following { background: rgba(110, 200, 140, .45) !important; }
+.tile.mark.picked { background: #155a35 !important; color: #fff; }
+
+/* стрелки: тонкая тёмная подложка, треугольный конец; ход соперника — графитовый, не синий (синий — группа) */
+.arrow-case { stroke: rgba(20, 23, 29, .35); stroke-width: .22; stroke-linecap: round; fill: none; }
+.arrow-line { stroke: #f2b705; stroke-width: .15; stroke-linecap: round; opacity: .92; }
+.arrow-head { fill: #f2b705; stroke: rgba(20, 23, 29, .35); stroke-width: .03; stroke-linejoin: round; }
+.arrow-line.bot { stroke: #3b4350; stroke-width: .11; opacity: .55; }
+.arrow-head.bot { fill: #3b4350; opacity: .6; stroke: none; }
+.arrow-case.bot { display: none; }
+svg.arrow { animation: arrow-in .25s ease-out; }
+@keyframes arrow-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* текст крупнее: подписи плиток и подсказки читаются с 60 см */
+.tile-label { font-size: clamp(26px, 4vh, 44px); }
+.tile-sub { font-size: clamp(17px, 2.4vh, 24px); }
+.tiles-status small { font-size: clamp(16px, 2.2vh, 19px); line-height: 1.35; }
+/* пауза после шага: плитки приглушены, но текст читается */
+.tiles-side.resting .tile { opacity: .7; }
+/* «думаю»: плитки не выглядят выключенными */
+.tiles-side.thinking .tile { opacity: .85; }
+
+/* плашка над половинами не закрывает путь огонька по верхнему краю */
+@media (min-aspect-ratio: 1/1) { .halves { padding-top: 150px; } }
+button.help.send { color: #fff; }
+
+/* огонёк чуть толще, с белой каймой: виден и на тёмных клетках (длина и путь — прежние) */
+body.light .pdot { height: 8px; margin-top: -4px; border-radius: 4px; background: rgba(13, 77, 44, .85); box-shadow: 0 0 0 2px rgba(255, 255, 255, .9); }
+
+/* полоска набора: плавно, через масштаб, а не ширину */
+.tile-progress { width: 100%; transform: scaleX(var(--p, 0)); transform-origin: left; transition: transform .12s linear, opacity .2s; }
+
+/* итог партии: три крупные цифры */
+.over-stats { display: flex; gap: 18px; margin-top: 8px; }
+.over-stats div { flex: 1; background: #fff; border-radius: 12px; padding: 8px 10px; text-align: center; }
+.over-stats b { display: block; font-size: clamp(26px, 3.4vh, 36px); line-height: 1.1; }
+.over-stats span { font-size: 15px; color: #444b57; font-weight: 500; }
+
+/* меню помощника (мышью или клавиатурой) */
+.helper-menu-btn { position: fixed; right: 10px; bottom: 10px; z-index: 30; font-size: 14px; padding: 6px 10px; opacity: .75; }
+.helper-menu { position: fixed; right: 10px; bottom: 50px; z-index: 31; background: #fff; border: 2px solid #d0d5dc; border-radius: 14px; padding: 12px; display: grid; gap: 8px; min-width: 300px; box-shadow: 0 10px 30px rgba(0,0,0,.15); }
+.helper-menu button { font-size: 16px; text-align: left; }
+.helper-menu h3 { margin: 0 0 4px; font-size: 17px; }

@@ -13,7 +13,20 @@ const NEAR_PX = 150; // свет двух блоков ближе этого —
  * чтобы движения разных блоков не были похожи ни в одном окне слежения
  * и свет соседних блоков не ехал рядом (низ верхнего блока и верх нижнего).
  */
+const cache = new Map<string, { phase: number; dir: number }[]>();
+
 export function arrangeFrames(geos: FrameGeo[], periodMs: number): { phase: number; dir: number }[] {
+  // те же рамки — тот же ответ сразу: перебор занимает до 60 мс, и свет не перескакивает при перерисовке
+  const key = geos.map((g) => [g.cx, g.cy, g.hw, g.hh].map(Math.round).join(',')).join(';') + '|' + Math.round(periodMs);
+  const hit = cache.get(key);
+  if (hit) return hit.map((c) => ({ ...c }));
+  const res = arrangeUncached(geos, periodMs);
+  if (cache.size > 60) cache.delete(cache.keys().next().value!);
+  cache.set(key, res);
+  return res.map((c) => ({ ...c }));
+}
+
+function arrangeUncached(geos: FrameGeo[], periodMs: number): { phase: number; dir: number }[] {
   const n = geos.length;
   if (n <= 1) return geos.map(() => ({ phase: 0, dir: 1 }));
   const N = Math.max(8, Math.round((periodMs / 1000) * HZ));

@@ -1,6 +1,7 @@
 // Точка входа: экраны настройки, калибровки, результатов, игры и проверки точности.
 
 import { arrangeFrames } from './gaze/arrange';
+import { CAREFUL_IDS, framePathAt, MAX_LIGHT_SPEED, NAV_IDS, sharedPeriod } from './gaze/targets';
 import { headHintText, headOffset, headRefFrom, roomCheck, type HeadRef } from './gaze/headpos';
 import { Chess } from 'chess.js';
 import { Calibrator, MIN_POINTS, type PointRecording } from './gaze/calibrator';
@@ -13,6 +14,7 @@ import { Tracker } from './gaze/tracker';
 import { SyntheticTracker } from './gaze/synthetic';
 import { FILES, GameController, squaresOfQuadrant } from './game/controller';
 import { reportText } from './report';
+import { setSound, soundBreakDone, soundConfirm, soundOpponent, soundPick, unlockSound } from './sound';
 import { NAME, NEAR, TileFlow, type Tile } from './game/tiles';
 import { addGame, HINTS_LABEL, LEVEL_LABEL, loadHistory, loadProfile, removeLastGame, saveProfile, SIZE_LABEL, SPEEDS, summary, winStreak } from './profile';
 import { biggerSize, chooseTileSize, headCanMove, tileBox, tilesGeometry } from './game/layout';
@@ -59,16 +61,50 @@ const storage = {
 };
 
 /** Запись партии: не получилось — заметное предупреждение, позиция на экране остаётся, игра идёт дальше. */
-// партию в этой же игре изменили в другой вкладке: здесь больше не записываем, чтобы не стереть ту партию
+// игра открыта в двух вкладках: пишет только одна (ведущая), вторая не трогает сохранение.
+// Ведущая закрылась — вторая становится ведущей и берёт партию из сохранения (свежую, а не свою старую).
 let otherTab = false;
-addEventListener('storage', (e) => {
-  if (e.key !== SAVE_KEY || otherTab) return;
-  otherTab = true;
-  document.body.append(el('div', 'save-warn', 'Игра открыта в другой вкладке. Здесь ходы больше не сохраняются — закройте одну из вкладок.'));
-});
+const TAB_WARN = 'Игра открыта в другой вкладке. Здесь ходы не сохраняются — закройте эту вкладку.';
+function tabWarn(on: boolean) {
+  document.querySelector('.save-warn.tab')?.remove();
+  if (on) document.body.append(el('div', 'save-warn tab', TAB_WARN));
+}
+const locks = (navigator as Navigator & { locks?: LockManager }).locks;
+if (locks?.request) {
+  const hold = () => new Promise<void>(() => {});
+  locks.request('chess-gaze-game', { ifAvailable: true }, async (lock) => {
+    if (lock) return hold();
+    otherTab = true;
+    tabWarn(true);
+    // ждём, пока другая вкладка закроется
+    void locks.request('chess-gaze-game', async () => {
+      otherTab = false;
+      shadowSave = null;
+      tabWarn(false);
+      if (tilesSession && document.querySelector('.game')) {
+        tilesSession = null; // партия — из сохранения той вкладки
+        handler = null;
+        showGame();
+      } else tilesSession = null;
+      return hold();
+    });
+  }).catch(() => {});
+} else {
+  // старый браузер без замков: после чужой записи эта вкладка больше не пишет
+  addEventListener('storage', (e) => {
+    if (e.key !== SAVE_KEY || otherTab) return;
+    otherTab = true;
+    tabWarn(true);
+  });
+}
 
+/** Вторая вкладка не пишет в хранилище: её партия живёт только в памяти (новая партия — своя, не чужая). */
+let shadowSave: string | null = null;
+function readSave(): string {
+  return shadowSave ?? storage.get(SAVE_KEY) ?? '';
+}
 function saveGame(pgn: string) {
-  if (otherTab) return;
+  if (otherTab) { shadowSave = pgn; return; }
   const ok = storage.set(SAVE_KEY, pgn);
   let w = document.querySelector<HTMLElement>('.save-warn');
   if (ok) { w?.remove(); return; }
@@ -77,6 +113,27 @@ function saveGame(pgn: string) {
     document.body.append(w);
   }
 }
+
+// ---------- общий перехват ошибок ----------
+// любая ошибка записывается в данные для помощника; если после неё экран «застыл» (ничего не выбирается),
+// игрок получает выбор взглядом: вернуться к партии или настроить заново
+const errorLog: string[] = [];
+let lastRescue = 0;
+function onAppError(e: unknown) {
+  const msg = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+  errorLog.push(msg.slice(0, 300));
+  if (errorLog.length > 20) errorLog.shift();
+  const check = (k: number) => setTimeout(() => {
+    const busy = handler !== null || !!document.querySelector('.countdown, .calib, .follow-trial, .home, .screen');
+    if (busy || performance.now() - lastRescue < 20000) return;
+    if (k < 1) return check(k + 1);
+    lastRescue = performance.now();
+    pursuitHalves('<b>Что-то пошло не так.</b><br>Партия сохранена.', ['Продолжить партию', 'вернуться к игре'], ['Настроить заново', 'около минуты'], (p) => (p === 'left' ? showGame() : runFollowSetup()), true);
+  }, 3000);
+  check(0);
+}
+addEventListener('error', (e) => onAppError(e.error ?? e.message));
+addEventListener('unhandledrejection', (e) => onAppError(e.reason));
 
 // ---------- поток взгляда ----------
 interface GazeSample {
@@ -91,6 +148,7 @@ const calibrator = new Calibrator();
 const profile = loadProfile();
 if (params.get('select') === 'dwell') profile.select = 'dwell'; // только для проверок
 const saveProf = () => saveProfile(profile);
+setSound(profile.sound === 'on');
 // явное время удержания в адресе (?dwell=…) — выбор удержанием взгляда (отладка, проверки)
 if (settings.dwellMs) profile.select = 'dwell';
 function speed() {
@@ -153,6 +211,7 @@ if (tracker) {
     }
     dispatch({ t: f.t, point, features: f.features, status: f.status });
   });
+  if (tracker instanceof Tracker) tracker.onError = onAppError;
   document.addEventListener('visibilitychange', async () => {
     // скрытая вкладка — камера выключается; при возвращении включается снова
     if (document.hidden) tracker.stop();
@@ -176,9 +235,12 @@ if (tracker instanceof Tracker) {
     if (retrying) return;
     retrying = true;
     try {
-      tracker.stop();
       await tracker.startCamera();
-    } catch { /* следующая попытка через 3 с */ }
+      camWarn?.querySelector('.cam-why')?.replaceChildren('Подключаюсь снова… Если камера занята другой программой, закройте её.');
+    } catch (e) {
+      const n = (e as { name?: string })?.name;
+      if (n === 'NotAllowedError' || n === 'SecurityError') camWarn?.querySelector('.cam-why')?.replaceChildren('Камера запрещена для сайта. Помощнику: значок камеры в адресной строке → Разрешить.');
+    }
     retrying = false;
   };
   setInterval(() => {
@@ -188,7 +250,7 @@ if (tracker instanceof Tracker) {
       camWarn = el('div', 'cam-warn');
       const b = el('button', 'help', 'Подключить камеру');
       b.onclick = () => void reconnect();
-      camWarn.append(el('div', 'cam-warn-title', 'Камера отключена'), el('div', '', 'Подключаюсь снова… Если камера занята другой программой, закройте её.'), b);
+      camWarn.append(el('div', 'cam-warn-title', 'Камера отключена'), el('div', 'cam-why', 'Подключаюсь снова… Если камера занята другой программой, закройте её.'), b);
       document.body.append(camWarn);
     }
     if (!lost && camWarn) { camWarn.remove(); camWarn = null; }
@@ -274,12 +336,14 @@ function showHome() {
   const s = el('div', 'screen home light');
   s.append(el('h1', '', 'Шахматы взглядом'));
   const go = el('button', 'start-big', 'Старт');
-  go.onclick = () => showSetup();
+  go.onclick = () => { unlockSound(); showSetup(); };
   s.append(go);
   // для помощника: старт — единственное, что нужно нажать рукой
   s.append(el('p', 'home-helper', 'Помощнику: нажмите «Старт» и разрешите камеру. Дальше игрок выбирает глазами.'));
   app.append(s);
   go.focus();
+  // распознавание грузится уже сейчас (камера не нужна): пока помощник усаживает игрока, файлы качаются
+  if (tracker instanceof Tracker) tracker.init(ASSET_BASE).catch(() => {});
 }
 
 async function showSetup() {
@@ -330,13 +394,27 @@ async function showSetup() {
   showMode();
   // до готовности камеры калибровку начать нельзя; при ошибке кнопка становится «Повторить»
   go.disabled = true;
+  let loadFailed = false;
   try {
     if (!tracker) throw new Error('нет трекера');
-    if (!tracker.active) {
-      await tracker.init(ASSET_BASE);
-      p.textContent = 'Разрешите доступ к камере.';
+    if (!tracker.active || !tracker.ready) {
+      // загрузка и камера — одновременно: разрешение камеры спрашивается сразу, не после загрузки
+      const t0 = performance.now();
+      let mb = '';
+      if (tracker instanceof Tracker) tracker.onProgress = (l, t) => { mb = t ? `Загружено ${(l / 1048576).toFixed(1)} из ${(t / 1048576).toFixed(1)} МБ` : ''; };
+      const tick = setInterval(() => {
+        if (!tracker.ready) p.textContent = `Загружаем распознавание лица… ${mb || Math.round((performance.now() - t0) / 1000) + ' с'}. Разрешите доступ к камере, если браузер спросит.`;
+      }, 300);
       cameraWanted = true;
-      await tracker.startCamera();
+      try {
+        await Promise.all([
+          tracker.init(ASSET_BASE).catch((e) => { loadFailed = true; throw e; }),
+          tracker.startCamera(),
+        ]);
+      } finally {
+        clearInterval(tick);
+        if (tracker instanceof Tracker) tracker.onProgress = null;
+      }
     }
   } catch (e) {
     const name = (e as { name?: string })?.name;
@@ -347,7 +425,9 @@ async function showSetup() {
           ? 'Камера не найдена. Проверьте, что она подключена и не занята другой программой, и нажмите «Повторить».'
           : name === 'NotReadableError'
             ? 'Камеру занимает другая программа (например, видеозвонок). Закройте её и нажмите «Повторить».'
-            : 'Не удалось включить камеру. Нажмите «Повторить». Если не поможет — обновите страницу.';
+            : loadFailed
+              ? 'Не удалось загрузить распознавание лица. Проверьте интернет и нажмите «Повторить».'
+              : 'Не удалось включить камеру. Нажмите «Повторить». Если не поможет — обновите страницу.';
     console.error(e);
     go.textContent = 'Повторить';
     go.disabled = false;
@@ -770,11 +850,16 @@ async function runFollowSetup(full = false) {
   }
   smoother.reset();
   // потом обвести глазами настоящие кнопки: игра подбирает пороги и показывает, что видит слежение
-  note.textContent = 'Теперь по очереди засветится рамка вокруг кнопок. Просто ведите глазами за светом.';
-  await sleep(2500);
-  note.textContent = '';
-  // карта и пороги уже есть и проверка прошла — короткий обвод из 4 блоков вместо 8
-  if (!(await followTrial(dot, note, false, mapped && !!profile.edgeTuned))) return restAndRetry();
+  if (!(mapped && profile.edgeTuned && loadHeadRef() && !settings.mouse && !params.has('synthetic'))) {
+    note.textContent = 'Теперь по очереди засветится рамка вокруг кнопок. Просто ведите глазами за светом.';
+    await sleep(2500);
+    note.textContent = '';
+  }
+  // карта проверена, пороги подобраны и место головы известно — обвод кнопок не нужен (экономит ~20 с);
+  // иначе обвод: короткий из 4 блоков, если пороги уже есть, или полный из 8
+  const skipTrace = mapped && !!profile.edgeTuned && !!loadHeadRef() && !settings.mouse && !params.has('synthetic');
+  if (skipTrace) sessionData.followTrial = { skipped: true };
+  else if (!(await followTrial(dot, note, false, mapped && !!profile.edgeTuned))) return restAndRetry();
   smoother.reset();
   if (!profile.sizeManual) {
     profile.size = chooseTileSize(calibrator.errorP80(), tilesGeometry(innerWidth, innerHeight, profile.side));
@@ -807,13 +892,25 @@ function trialFailed() {
   pursuitHalves('<h2>Выбор пока не получается</h2><p>Настроим ещё раз по точкам? Это около минуты.</p>', ['Настроить', 'ещё раз по точкам'], ['Играть так', 'попробовать в игре'], (p) => {
     if (p === 'left') runFollowSetup(true);
     else chooseColor(true);
-  });
+  }, true);
 }
 
 /** Слежение не распознаётся: отдых минуту и повтор настройки (помощник может повторить сразу). */
 let failedSetups = 0;
-async function restAndRetry(title = 'Слежение пока не распознаётся') {
+function restAndRetry(title = 'Слежение пока не распознаётся') {
   failedSetups++;
+  // со второй неудачи — выбор взглядом: играть так или отдых и ещё раз (без мыши из круга не выйти)
+  if (failedSetups >= 2 && calibrator.ready && profile.select === 'pursuit') {
+    let picked = false;
+    pursuitHalves(`<b>${title}</b><br>Можно играть так — выбор подстроится в игре. Или отдохнуть минуту и настроить ещё раз.`, ['Играть так', 'выбор подстроится в игре'], ['Отдых и ещё раз', 'минута отдыха'], (p) => { picked = true; p === 'left' ? chooseColor(true) : void restScreen(title); }, true);
+    // слежение так и не сработало — через полторы минуты отдых и повтор сами, без мыши
+    const scr = app.firstElementChild;
+    setTimeout(() => { if (!picked && scr?.isConnected) void restScreen(title); }, 90000);
+    return;
+  }
+  return restScreen(title);
+}
+async function restScreen(title: string) {
   handler = null;
   cursorVisible = true;
   app.replaceChildren();
@@ -878,6 +975,7 @@ function pursuitHalves(title: string, left: [string, string], right: [string, st
     const halves = [...document.querySelectorAll<HTMLElement>('.half')];
     // near — пробный выбор: как «Подтвердить» в игре, взгляд должен быть у самой половины
     const pur = new PursuitSelector({ periodMs: CIRCLE_MS, windowMs: 3000, minScore: profile.purMin, holdMs: Math.max(profile.purHold, 800), nearPx: near ? nearTolerance() : 0 });
+    (window as any).__purH = pur; // для проверок: скорость огоньков на половинах
     const dots = halves.map((e) => {
       const d = el('div', 'pdot');
       e.append(d);
@@ -911,6 +1009,7 @@ function pursuitHalves(title: string, left: [string, string], right: [string, st
       if (fire) {
         (sessionData.colorPicks ??= [] as unknown[]) && (sessionData.colorPicks as unknown[]).push({ title, fire, sc: Object.fromEntries(pur.scores) });
         halves[fire === 'left' ? 0 : 1].classList.add('picked');
+        soundPick();
         handler = null;
         setTimeout(() => once(fire as 'left' | 'right'), 500);
       }
@@ -924,7 +1023,7 @@ function pursuitHalves(title: string, left: [string, string], right: [string, st
 
 function chooseColor(fresh = true) {
   // незаконченная партия: сначала «Продолжить» — сохранение не стирается без явного «Новая партия»
-  const saved = fresh ? storage.get(SAVE_KEY) : '';
+  const saved = fresh ? readSave() : '';
   if (saved) {
     let g: Chess | null = new Chess();
     try { g.loadPgn(saved); } catch { g = null; }
@@ -933,34 +1032,51 @@ function chooseColor(fresh = true) {
       const n = Math.ceil(g.history().length / 2);
       return pursuitHalves('<b>Есть незаконченная партия</b>', ['Продолжить', `вы играете ${col}, ход ${n}`], ['Новая партия', 'выбрать цвет заново'], (side) => {
         if (side === 'left') {
-          tilesSession = null; // партия загрузится из сохранения: цвет, позиция и очередь хода
+          keepOrReload(saved);
           countdown().then(showGame);
           return;
         }
         pursuitHalves('<b>Начать новую партию?</b>', ['Нет, продолжить', 'вернуться к партии'], ['Да, новая', 'эта партия закончится'], (ans) => {
           if (ans === 'left') {
-            tilesSession = null;
+            keepOrReload(saved);
             countdown().then(showGame);
             return;
           }
           chooseColor(false); // сохранение стирается только после подтверждения цвета
-        });
-      });
+        }, true);
+      }, true);
     }
   }
-  pursuitHalves('<b>Чем играете?</b>', ['Белыми', 'Следите за светом по рамке'], ['Чёрными', 'Следите за светом по рамке'], (side) => {
-    const c = side === 'left' ? 'w' : 'b';
-    const name = c === 'w' ? 'белыми' : 'чёрными';
+  const start = (c: 'w' | 'b') => {
+    profile.color = profile.playing = c;
+    saveGame('');
+    tilesSession = null; // всегда новая партия за выбранный цвет
+    saveProf();
+    countdown().then(showGame);
+  };
+  const nameOf = (c: 'w' | 'b') => (c === 'w' ? 'белыми' : 'чёрными');
+  // цвет как в прошлый раз — одним выбором; другой цвет — с подтверждением
+  const last = profile.playing;
+  const other = last === 'w' ? 'b' : 'w';
+  const cap = (t: string) => t[0].toUpperCase() + t.slice(1);
+  // первая партия — просто «Чем играете?»; дальше — цвет прошлой партии одним выбором
+  const played = loadHistory().length > 0;
+  const title = played ? `<b>Играете ${nameOf(last)}, как в прошлый раз?</b>` : '<b>Чем играете?</b>';
+  pursuitHalves(title, [played ? `Да, ${nameOf(last)}` : cap(nameOf(last)), 'начать партию'], [played ? 'Другой цвет' : cap(nameOf(other)), `играть ${nameOf(other)}`], (side) => {
+    if (side === 'left') return start(last);
     // подтверждение: случайный выбор не начинает партию не тем цветом
-    pursuitHalves(`<b>Играть ${name}?</b>`, ['Подтвердить', `играть ${name}`], ['Назад', 'выбрать другой цвет'], (ans) => {
-      if (ans === 'right') return chooseColor();
-      profile.color = profile.playing = c;
-      storage.set(SAVE_KEY, '');
-      tilesSession = null; // всегда новая партия за выбранный цвет
-      saveProf();
-      countdown().then(showGame);
-    });
-  });
+    pursuitHalves(`<b>Играть ${nameOf(other)}?</b>`, ['Подтвердить', `играть ${nameOf(other)}`], ['Назад', 'к выбору цвета'], (ans) => {
+      if (ans === 'right') return chooseColor(false);
+      start(other);
+    }, true);
+  }, true);
+}
+
+/** «Продолжить»: партия в памяти — та же, что в сохранении (или новее) — остаётся; иначе загружается из сохранения. */
+function keepOrReload(saved: string) {
+  const mine = tilesSession?.ctl.game.pgn() ?? '';
+  const strip = (p: string) => p.replace(/\[[^\]]*\]\s*/g, '').trim();
+  if (!tilesSession || !strip(mine).startsWith(strip(saved).replace(/\s*\*$/, '').replace(/\s*(1-0|0-1|1\/2-1\/2)$/, ''))) tilesSession = null;
 }
 
 /** Отсчёт перед партией: только крупные цифры 3, 2, 1. */
@@ -1066,20 +1182,17 @@ const PURSUIT_ADAPT = false;
 const EDGE_SPEED = 115;
 /** свет по рамке вокруг блока: одна скорость на всех блоках, px/с (не время круга — иначе на большом блоке летит) */
 /** скорость огонька по рамке, px/с: быстрее 200 не бывает */
-const frameSpeed = () => (profile.light === 'calm' ? 140 : 200);
+const frameSpeed = () => (profile.light === 'calm' ? 140 : MAX_LIGHT_SPEED);
 /** рамка не длиннее этого: на большом блоке («Подтвердить») — вокруг надписи, чтобы в окне слежения были углы */
 const CIRCLE_MS = 6000;
 /** путь света по рамке блока r (inset — отступ от края) */
 function framePath(r: DOMRect, inset: number) {
   // свет идёт по всей рамке блока, у самого края
-  const hw = Math.max(10, r.width / 2 - inset), hh = Math.max(10, r.height / 2 - inset);
-  return { hw, hh, periodMs: ((4 * (hw + hh)) / frameSpeed()) * 1000 };
+  return framePathAt(r, inset, frameSpeed());
 }
 const QUICK_POINTS: [number, number][] = [[0.3, 0.35], [0.7, 0.65]];
 const TUNE_POINTS: [number, number][] = [[0.5, 0.5], [0.1, 0.12], [0.9, 0.12], [0.9, 0.88], [0.1, 0.88]];
 
-/** Команды, которые нельзя выбрать случайно (взгляд должен быть у самой кнопки, удержание дольше). */
-const CAREFUL_IDS = new Set(['back', 'confirm', 'undo', 'new', 'color', 'level-up']);
 
 /** Можно ли ещё замедлить: при слежении — огонёк и время до выбора, иначе — время взгляда. */
 function canSlower(): boolean {
@@ -1176,11 +1289,12 @@ async function runTune(dot?: HTMLElement, note?: HTMLElement, extra: PointRecord
   // если подстройка не помогла даже для самых крупных плиток — предложить полную калибровку, но не заставлять
   const box = tileBox(tilesGeometry(innerWidth, innerHeight, profile.side), 1);
   if (!errs.length || percentile(errs, 0.5) > 0.45 * Math.min(box.w, box.h)) {
-    return halvesScreen(
+    return pursuitHalves(
       '<b>Подстройка не помогла.</b><br>Можно играть так или пройти полную калибровку (около минуты).',
-      ['Играть', 'Посмотрите сюда'],
-      ['Полная калибровка', 'Посмотрите сюда'],
-      (side) => (side === 'left' ? showGame() : runCalibration()),
+      ['Играть', 'как есть'],
+      ['Полная калибровка', 'около минуты'],
+      (side) => (side === 'left' ? showGame() : profile.select === 'pursuit' ? runFollowSetup(true) : runCalibration()),
+      true,
     );
   }
   note.textContent = `Готово. Плитки: ${SIZE_LABEL[profile.size]}.`;
@@ -1295,7 +1409,10 @@ function showMessage(text: string, next: () => void, details = '') {
 const sessionData: Record<string, unknown> = {
   version: 2,
   userAgent: navigator.userAgent,
+  errors: errorLog,
 };
+// как считает распознавание (видеокарта или процессор) и сколько мс на кадр
+if (tracker instanceof Tracker) sessionData.detector = tracker.perf;
 (window as any).__session = sessionData;
 try {
   sessionData.pursuit = JSON.parse(storage.get('chess-gaze-pursuit-log') ?? 'null') ?? undefined;
@@ -1456,11 +1573,12 @@ function showResults(medians: number[]) {
   console.info('[calibration]', { medians, med, p80, cell: gameLayout().cell });
   (window as any).__calibration = { medians, med, p80, cell: gameLayout().cell };
   const testing = settings.test === 'accuracy';
-  halvesScreen(
+  pursuitHalves(
     html,
-    testing ? ['Проверить точность', 'Посмотрите сюда'] : ['Играть', 'Посмотрите сюда'],
-    ['Калибровать ещё раз', 'Посмотрите сюда'],
+    testing ? ['Проверить точность', 'Посмотрите сюда'] : ['Играть', 'начать партию'],
+    ['Калибровать ещё раз', 'около минуты'],
     (side) => (side === 'left' ? (testing ? runAccuracyTest() : showGame()) : runCalibration()),
+    true,
   );
 }
 
@@ -1512,6 +1630,8 @@ const BTN_LABEL: Record<string, string> = {
 const BTN_CLASS: Record<string, string> = { confirm: 'primary', resume: 'primary', new: 'primary', pause: 'small', back: 'small', cancel: 'small' };
 
 let bot: Worker | null = null;
+/** ожидающие ответа запросы к потоку бота: если поток сломался, они завершаются сразу, а не по таймеру */
+const botWaiting = new Set<(v: null, broken: boolean) => void>();
 function getBot() {
   bot ??= new Worker(new URL('./game/bot.worker.ts', import.meta.url), { type: 'module' });
   return bot;
@@ -1538,12 +1658,16 @@ function botRequest<T>(msg: Record<string, unknown>, pick: (d: any) => T, limitM
       clearTimeout(timer);
       w.removeEventListener('message', on);
       w.removeEventListener('error', onErr);
+      botWaiting.delete(fail);
       if (broken && bot === w) {
         w.terminate();
         bot = null;
+        for (const f of [...botWaiting]) f(null, false); // остальные запросы к сломанному потоку — сразу «нет ответа»
       }
       resolve(v);
     };
+    const fail = (v: null, broken: boolean) => finish(v, broken);
+    botWaiting.add(fail);
     const on = (e: MessageEvent) => e.data?.id === id && finish(pick(e.data) ?? null);
     const onErr = () => finish(null, true);
     const timer = setTimeout(() => finish(null, true), limitMs);
@@ -1553,8 +1677,9 @@ function botRequest<T>(msg: Record<string, unknown>, pick: (d: any) => T, limitM
   });
 }
 
-function askBotMove(fen: string, timeMs?: number): Promise<{ from: string; to: string; promotion?: string } | null> {
-  return botRequest({ fen, level: timeMs ? 2 : botLevel(), timeMs }, (d) => d.move);
+function askBotMove(fen: string, timeMs?: number, pgn?: string): Promise<{ from: string; to: string; promotion?: string } | null> {
+  // вся партия — чтобы бот знал о повторении позиции и не сводил выигранную партию вничью
+  return botRequest({ fen, level: timeMs ? 2 : botLevel(), timeMs, pgn }, (d) => d.move);
 }
 
 function askTopMoves(fen: string, n = 3): Promise<{ from: string; to: string; promotion?: string }[] | null> {
@@ -1585,6 +1710,8 @@ interface TilesSession {
   animPly: number;
   /** номер текущего экрана: старые обработчики после перерисовки не трогают новый экран */
   gen: number;
+  /** когда доедет фигура последнего хода (ответ бота ждёт её) */
+  animEnd?: number;
   render: (force?: boolean) => void;
 }
 let tilesSession: TilesSession | null = null;
@@ -1621,7 +1748,7 @@ function showTilesGame() {
   // партия и шаг выбора переживают перерисовку экрана (смена размера окна, перекалибровку):
   // пауза не снимается сама, выбранная фигура не теряется
   if (!tilesSession) {
-    const c = new GameController({ needsZoom: () => false, save: saveGame }, storage.get(SAVE_KEY) || undefined, profile.playing);
+    const c = new GameController({ needsZoom: () => false, save: saveGame }, readSave() || undefined, profile.playing);
     tilesSession = {
       ctl: c,
       flow: new TileFlow(c),
@@ -1646,21 +1773,25 @@ function showTilesGame() {
   cursorVisible = true;
   app.replaceChildren();
   // крупный режим: пока выбирают четверть, доска большая; когда выбирают плитками — доска меньше, плитки крупнее
-  flow.tiles(); // узнать, делятся ли варианты пополам (тогда «Назад» — под доской)
-  const halvingNow = () => flow.big && flow.groups.length > 0 && innerWidth > innerHeight;
+  // одна раскладка на все шаги после четвертей: маленькая доска всегда вверху слева, «Назад» — всегда большой блок
+  // под ней, варианты справа. Доска не прыгает между шагами, «Назад» всегда на одном месте.
+  // Пока бот думает — большая доска, как на следующем шаге: экран перестраивается один раз, при подтверждении
+  const bigBoardNow = () => flow.big && (flow.pickingSector || ctl.phase === 'bot');
+  const halvingNow = () => flow.big && !bigBoardNow() && innerWidth > innerHeight && flow.tiles().options.some((t) => t.id === 'back');
+  const bigBoard = bigBoardNow();
   const halving = halvingNow();
-  const layoutKey = `${flow.big}|${flow.big && flow.pickingSector}|${ctl.player}|${halving}`;
+  const layoutKey = `${flow.big}|${bigBoard}|${ctl.player}|${halving}`;
   const flip = ctl.player === 'b';
   // при слежении команды — свет вдоль краёв экрана: «Ещё» сверху, «Пауза» слева, «Подтвердить» справа, «Назад» снизу
   const EDGE = 0; // полос вдоль краёв экрана больше нет
-  const G = tilesGeometry(innerWidth - 2 * EDGE, innerHeight - 2 * EDGE, profile.side, !flow.big ? 0.44 : flow.pickingSector ? 0.55 : 0.34);
+  const G = tilesGeometry(innerWidth - 2 * EDGE, innerHeight - 2 * EDGE, profile.side, !flow.big ? 0.44 : bigBoard ? 0.55 : 0.34);
   G.boardY += EDGE;
   G.sideY += EDGE;
   G.boardX += EDGE;
   G.sideX += EDGE;
   // при делении пополам «Назад» — большой блок под доской, справа только 2 плитки выбора
   const BACK_H = 200;
-  if (halving) {
+  if (flow.big && !bigBoard && innerWidth > innerHeight) {
     G.S = Math.min(G.S, innerHeight - 48 - BACK_H);
     G.boardY = 16;
   }
@@ -1693,6 +1824,7 @@ function showTilesGame() {
   headMini.append(el('div', 'head-box'), headDot);
   headMini.hidden = !headRef;
   let headBadSince: number | null = null;
+  let headOkSince: number | null = null;
   let headBad = false;
   const banner = el('div', 'banner', '');
   banner.hidden = true;
@@ -1747,7 +1879,6 @@ function showTilesGame() {
   let lastPick: { id: string; t: number } | null = null;
   let struggleSince = performance.now();
   let struggleMax = 0;
-  const NAV_IDS = new Set(['back', 'undo', 'pause', 'resume', 'other', 'more', 'menu-main']);
   function strictness(d: 1 | -1, why: string) {
     profile.purMin = Math.min(0.72, Math.max(0.55, Math.round((profile.purMin + d * 0.03) * 100) / 100));
     profile.purHold = Math.min(900, Math.max(400, profile.purHold + d * (d > 0 ? 100 : 50)));
@@ -1760,6 +1891,7 @@ function showTilesGame() {
   /** цели со светящейся полоской на рамке: элемент, полоска, фаза и направление */
   let purEls: { id: string; el: HTMLElement; dot: HTMLElement; phase: number; dir: number; edge: boolean; periodMs?: number }[] = [];
   let lastPurLog = 0;
+  let lastLogSave = 0;
   let purPending = false;
   let lastIdsKey = '';
   (window as any).__pur = pur;
@@ -1793,6 +1925,7 @@ function showTilesGame() {
       side: profile.side === 'right' ? 'справа' : 'слева',
       select: profile.select === 'pursuit' ? 'следить за точкой' : 'держать взгляд',
       color: (profile.color === 'w' ? 'белых' : 'чёрных') + (profile.color !== ctl.player ? ' (со следующей партии)' : ''),
+      sound: profile.sound === 'on' ? 'щелчки включены' : 'выключен',
     };
     // звёздочка-совет — только если игрок сам выбрал «★ совет» в подсказках; иначе думает сам
     flow.showStar = profile.hints === 'star';
@@ -1803,19 +1936,26 @@ function showTilesGame() {
     const x = FILES.indexOf(sq[0]) + 0.5, y = 8 - Number(sq[1]) + 0.5;
     return flip ? [8 - x, 8 - y] : [x, y];
   };
+  /** Стрелка хода: от края исходной клетки к краю конечной, с треугольным концом — фигуру не закрывает. */
   function drawArrow(a: { from: string; to: string } | undefined, cls = '') {
     arrow.replaceChildren();
     if (!a) return;
-    const [x1, y1] = sqCenter(a.from), [x2, y2] = sqCenter(a.to);
-    const line = document.createElementNS(svgNS, 'line');
-    Object.entries({ x1, y1, x2, y2 }).forEach(([k, v]) => line.setAttribute(k, String(v)));
-    line.setAttribute('class', `arrow-line ${cls}`);
-    const head = document.createElementNS(svgNS, 'circle');
-    head.setAttribute('cx', String(x2));
-    head.setAttribute('cy', String(y2));
-    head.setAttribute('r', '0.22');
-    head.setAttribute('class', `arrow-head ${cls}`);
-    arrow.append(line, head);
+    const [ax, ay] = sqCenter(a.from), [bx, by] = sqCenter(a.to);
+    const len = Math.hypot(bx - ax, by - ay) || 1;
+    const ux = (bx - ax) / len, uy = (by - ay) / len;
+    const x1 = ax + ux * 0.28, y1 = ay + uy * 0.28; // начало — у края исходной клетки
+    const tipX = bx - ux * 0.18, tipY = by - uy * 0.18; // остриё не доходит до центра конечной
+    const baseX = tipX - ux * 0.36, baseY = tipY - uy * 0.36;
+    const px = -uy * 0.22, py = ux * 0.22;
+    const mk = (tag: string, attrs: Record<string, string | number>, c: string) => {
+      const e = document.createElementNS(svgNS, tag);
+      for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+      e.setAttribute('class', `${c} ${cls}`);
+      return e;
+    };
+    const line = { x1, y1, x2: baseX, y2: baseY };
+    const tri = { points: `${tipX},${tipY} ${baseX + px},${baseY + py} ${baseX - px},${baseY - py}` };
+    arrow.append(mk('line', line, 'arrow-case'), mk('line', line, 'arrow-line'), mk('polygon', tri, 'arrow-head'));
   }
 
   const threats = () => (profile.threats && ctl.phase === 'piece' ? threatsTo(ctl.game, ctl.player) : []);
@@ -1864,28 +2004,35 @@ function showTilesGame() {
     const fromEl = squares.get(m.from), toEl = squares.get(m.to);
     const piece = toEl?.querySelector<HTMLElement>('.piece');
     if (!fromEl || !toEl || !piece) return;
+    // «уменьшить движение» в системе — фигура сразу на месте, ход видно по подсветке клеток
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || !piece.animate) return;
     const vr = viewport.getBoundingClientRect(), a = fromEl.getBoundingClientRect(), b = toEl.getBoundingClientRect();
     const ghost = piece.cloneNode(true) as HTMLElement;
     ghost.classList.add('ghost');
+    ghost.style.visibility = ''; // фигуру могла прятать прошлая анимация — копия всё равно видна
     Object.assign(ghost.style, { left: `${a.left - vr.left}px`, top: `${a.top - vr.top}px`, width: `${a.width}px`, height: `${a.height}px` });
     viewport.append(ghost);
     piece.style.visibility = 'hidden';
-    const dist = Math.hypot(b.left - a.left, b.top - a.top);
-    const ms = Math.round(Math.min(1400, 600 + dist * 1.2)); // спокойно: около секунды
-    ghost.style.transition = `transform ${ms}ms cubic-bezier(.45, 0, .25, 1)`;
-    requestAnimationFrame(() => requestAnimationFrame(() => (ghost.style.transform = `translate(${b.left - a.left}px, ${b.top - a.top}px)`)));
+    piece.dataset.anim = String(ply);
+    // плавно и коротко: 0,35 с, в спокойном режиме 0,55 с — глаз успевает проследить, ход не тянется
+    const ms = profile.light === 'calm' ? 550 : 350;
+    T.animEnd = performance.now() + ms;
+    const anim = ghost.animate([{ transform: 'translate(0, 0)' }, { transform: `translate(${b.left - a.left}px, ${b.top - a.top}px)` }], { duration: ms, easing: 'cubic-bezier(.3, 0, .2, 1)', fill: 'forwards' });
+    let gone = false;
     const done = () => {
+      if (gone) return;
+      gone = true;
       ghost.remove();
-      piece.style.visibility = '';
+      if (piece.dataset.anim === String(ply)) piece.style.visibility = '';
     };
-    ghost.addEventListener('transitionend', done, { once: true });
-    setTimeout(done, ms + 300);
+    anim.finished.then(done, done);
+    setTimeout(done, ms + 400);
   }
 
   const GL: Record<string, string> = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
   function tileEl(t: Tile, cls: string) {
     // настоящая кнопка: помощник или игрок с переключателем выбирает её клавишами Tab и Enter/пробел
-    const e = el('button', `tile ${cls} ${t.primary ? 'primary' : ''} ${t.wide ? 'wide' : ''} ${t.group !== undefined ? `grp grp${t.group}` : ''}`);
+    const e = el('button', `tile ${cls} ${t.primary ? 'primary' : ''} ${t.wide ? 'wide' : ''} ${t.group !== undefined ? `${t.id.startsWith('grp:') ? 'grp' : 'mark'} grp${t.group}` : ''}`);
     e.type = 'button';
     e.id = `tile-${t.id.replace(':', '-')}`;
     if (t.glyph) e.append(el('div', 'tile-glyph', GL[t.glyph] + '︎'));
@@ -1909,26 +2056,27 @@ function showTilesGame() {
     let step = '';
     const ph = ctl.phase;
     if (ph === 'piece' && flow.showingLikely) {
-      step = 'Шаг 1. Выберите четверть доски с фигурой — или сразу лучший ход справа.';
+      step = 'Выберите четверть доски с фигурой — или сразу лучший ход справа.';
       help = 'Справа — ходы, которые советует игра: выбрали — останется только подтвердить.' + (ctl.game.history().length >= 2 ? ' «Вернуть ход» — отменить свой ход и ответ чёрных.' : '');
     } else if (ph === 'piece' && flow.big && flow.pickingSector) {
-      step = flow.step === 'move' ? `Шаг 3. В какую часть доски пойдёт ${pieceName(flow.from)}?` : profile.select === 'pursuit' ? 'Шаг 1. Следите за светом вокруг той четверти доски, где фигура.' : 'Шаг 1. Посмотрите на четверть доски, где фигура.';
+      const halfZones = (flow.sectors()[0]?.q ?? 0) >= 10;
+      step = flow.step === 'move' ? `В какую часть доски пойдёт ${pieceName(flow.from).toLowerCase()}?` : halfZones ? 'Где фигура: в левой или в правой половине доски?' : profile.select === 'pursuit' ? 'В какой четверти доски фигура?' : 'Посмотрите на четверть доски, где фигура.';
       help = `Держите взгляд на четверти ${sec} с, пока не заполнится кольцо. Потом покажутся крупные плитки${flow.step === 'move' ? ' с клетками' : ' с фигурами'}.`;
       if (flow.step === 'move') help += ' «Назад» — выбрать другую фигуру.';
     } else if (ph === 'piece') {
       if (flow.step === 'type' && flow.lookAt) {
-        step = 'Шаг 1. Фигуры рядом с местом, куда вы смотрели. Выберите одну справа.';
+        step = 'Фигуры рядом с местом, куда вы смотрели. Выберите одну справа.';
         help = '«Все фигуры» — полный список. Посмотрите на другую часть доски — покажутся фигуры там. ' + help;
       } else if (flow.step === 'type') {
-        step = 'Шаг 1. Какой фигурой ходить?';
+        step = 'Какой фигурой ходить?';
         help = 'Или задержите взгляд на части доски — справа появятся ваши фигуры рядом с этим местом. ' + help;
       }
       else if (flow.step === 'piece') {
         const fem = flow.type === 'p' || flow.type === 'r';
-        step = flow.type ? `Шаг 2. ${fem ? 'Какая' : 'Какой'} ${NAME[flow.type].toLowerCase()}? ${fem ? 'Она' : 'Он'} подсветится на доске.` : 'Какой ход?';
+        step = flow.type ? `${fem ? 'Какая' : 'Какой'} ${NAME[flow.type].toLowerCase()}? ${fem ? 'Она' : 'Он'} подсветится на доске.` : 'Какой ход?';
       }
-      else step = `Шаг 3. Куда пойдёт ${pieceName(flow.from)}?`;
-      if (flow.groups.length) step = flow.step === 'move' ? `Куда пойдёт ${pieceName(flow.from).toLowerCase()}: синие или оранжевые клетки?` : 'Какая фигура: синие или оранжевые?';
+      else step = `Куда пойдёт ${pieceName(flow.from).toLowerCase()}?`;
+      if (flow.groups.length === 2) step = flow.step === 'move' ? `Куда пойдёт ${pieceName(flow.from).toLowerCase()}: синие или оранжевые клетки?` : 'Какая фигура: синие или оранжевые?';
       if (flow.suggest && flow.showStar && flow.step === 'type') help = 'Плитка со звёздочкой — совет. Можно выбрать любую другую. ' + help;
     } else if (ph === 'promo') step = 'Во что превратить пешку?';
     else if (ph === 'confirm') {
@@ -1952,7 +2100,7 @@ function showTilesGame() {
         help =
           r === 'errors'
             ? 'Можно сделать плитки крупнее или подстроить взгляд по 5 точкам. Это не ваша ошибка: так бывает, если сменился свет или посадка.'
-            : 'Закройте глаза на 20 секунд или посмотрите вдаль. Партия подождёт.';
+            : 'Закройте глаза на 20 секунд или посмотрите вдаль — через 20 секунд прозвучит сигнал. Партия подождёт.';
       } else if (flow.menu === 'confirm-new') {
         step = 'Начать новую партию?';
         help = 'Текущая партия закончится. «Нет» — вернуться в паузу.';
@@ -1966,18 +2114,21 @@ function showTilesGame() {
       const review = play.grades.length
         ? ` За партию: хороших ходов ${countGrades('good')}, неточностей ${countGrades('inaccurate')}, ошибок ${countGrades('mistake')}.`
         : '';
-      help = `Всего партий: ${h.games}, побед: ${h.wins}${h.draws ? `, ничьих: ${h.draws}` : ''}.${review}`;
+      void h; // партии, победы и ничьи — крупными цифрами под подсказкой
+      help = review.trim();
       if (flow.offerLevelUp) help += ' Три победы подряд — можно попробовать бота сильнее.';
     } else step = ctl.message;
     if (profile.select === 'pursuit' && (ph === 'piece' || ph === 'confirm' || ph === 'paused' || ph === 'over' || ph === 'promo' || ph === 'bot')) {
       // выбор слежением: одна понятная фраза вместо «держите взгляд»
       const before = help;
       const what = ph === 'confirm' ? `Чтобы сделать ход — следите за светом вокруг «Подтвердить»${profile.blink ? ' или закройте глаза на секунду' : ''}.` : '';
-      help = ph === 'confirm' ? T.confirmLine : `Следите глазами за светом, который медленно идёт по рамке вокруг нужного блока, — она станет светло-зелёной, а при выборе тёмно-зелёной. ${what}`;
+      // длинное объяснение — только в первых ходах, потом коротко
+      const firstMoves = ctl.game.history().length < 6;
+      help = ph === 'confirm' ? T.confirmLine : firstMoves ? `Следите глазами за огоньком, который медленно идёт по рамке вокруг нужного блока, — она станет светло-зелёной, а при выборе тёмно-зелёной. ${what}` : `Следите за огоньком вокруг нужного блока. ${what}`;
       if (ph === 'bot' && !T.botFailed) help = 'Подождите несколько секунд.';
       if (ph === 'piece' && flow.showingLikely) help = before + ' ' + help.split('. ')[0] + '.';
       // итог партии остаётся на экране: сводка и короткая подсказка про свет
-      if (ph === 'over') help = `${before} Следите за светом вокруг нужного блока.`;
+      if (ph === 'over') help = `${before} Следите за огоньком вокруг нужного блока.`.trim();
     }
     if (flow.awaitGo) {
       step = 'Ваш ход. Думайте сколько нужно.';
@@ -2027,7 +2178,7 @@ function showTilesGame() {
     T.focusId = null;
     // доска должна стать больше или меньше — перестраиваем экран (партия и шаг сохраняются)
     flow.tiles();
-    if (`${flow.big}|${flow.big && flow.pickingSector}|${ctl.player}|${halvingNow()}` !== layoutKey) {
+    if (`${flow.big}|${bigBoardNow()}|${ctl.player}|${halvingNow()}` !== layoutKey) {
       handler = null;
       T.focusId = kbd; // вернуть фокус на новом экране
       return showTilesGame();
@@ -2059,16 +2210,19 @@ function showTilesGame() {
         const n = sqs.length;
         const plural = (k: number, one: string, few: string, many: string) => (k % 10 === 1 && k % 100 !== 11 ? one : k % 10 >= 2 && k % 10 <= 4 && (k % 100 < 12 || k % 100 > 14) ? few : many);
         // все свои фигуры в четверти; если ходить могут не все — сколько могут
-        const own = moving ? n : squaresOfQuadrant(q).filter((x) => { const pc = ctl.game.get(x as any); return pc && pc.color === ctl.game.turn(); }).length;
+        const own = moving ? n : (q >= 10 ? [q - 10, q - 8].flatMap(squaresOfQuadrant) : squaresOfQuadrant(q)).filter((x) => { const pc = ctl.game.get(x as any); return pc && pc.color === ctl.game.turn(); }).length;
         const word = moving ? plural(n, 'ход', 'хода', 'ходов') : plural(own, 'фигура', 'фигуры', 'фигур') + (own > n ? `, ходят ${n}` : '');
         // настоящая кнопка: переключатель с клавишами Tab и Enter тоже выбирает четверть
         const e = el('button', 'sector');
         (e as HTMLButtonElement).type = 'button';
         e.id = `sector-${q}`;
         e.dataset.q = String(q);
-        const col = flip ? 1 - (q % 2) : q % 2, low = flip ? q < 2 : q >= 2;
-        e.setAttribute('aria-label', `${low ? 'Снизу' : 'Сверху'} ${col ? 'справа' : 'слева'}: ${moving ? n : own} ${word}`);
-        Object.assign(e.style, { left: `${col * 50}%`, top: `${low ? 50 : 0}%` });
+        // q 10 и 11 — половины доски (когда четвертей с фигурами больше двух): сначала половина, потом четверть
+        const half = q >= 10;
+        const col = flip ? 1 - (q % 2) : q % 2, low = !half && (flip ? q < 2 : q >= 2);
+        e.setAttribute('aria-label', `${half ? '' : low ? 'Снизу ' : 'Сверху '}${col ? 'справа' : 'слева'}: ${moving ? n : own} ${word}`);
+        Object.assign(e.style, { left: `${col * 50}%`, top: `${low ? 50 : 0}%`, ...(half ? { height: '100%' } : {}) });
+        if (half) e.classList.add('half-zone');
         e.append(el('div', 'sector-label', `${moving ? n : own} ${word}`));
         e.onclick = () => onActivate(`sector:${q}`, null);
         viewport.append(e);
@@ -2077,6 +2231,33 @@ function showTilesGame() {
         tileById.set(id, { id, label: '', squares: sqs });
       }
     }
+    // всё, что меняет размер плиток (число колонок, подсказка сверху, ряд кнопок), — до замера рамок:
+    // иначе период считался по старым размерам и свет на выросшем блоке ехал быстрее 200 px/с
+    grid.dataset.n = String(grid.children.length);
+    grid.dataset.size = String(profile.size);
+    navRow.hidden = nav.length === 0;
+    const { step, help } = stepTexts();
+    status.replaceChildren();
+    // что сделал соперник и что под боем — до первого выбора игрока
+    if (ctl.phase === 'piece' && flow.step === 'type') {
+      if (T.botLine) status.append(el('div', 'tiles-news', T.botLine));
+      if (T.coachLine) status.append(el('div', 'tiles-coach', T.coachLine));
+      const tt = threatText(threats());
+      if (tt) status.append(el('div', 'tiles-threat', tt));
+    }
+    status.append(el('div', 'tiles-step', step), el('small', '', help));
+    if (ctl.phase === 'over') {
+      const h = summary(loadHistory());
+      const box = el('div', 'over-stats');
+      for (const [v, t] of [[h.games, 'партий'], [h.wins, 'побед'], [h.draws, 'ничьих']] as const) {
+        const c = el('div');
+        c.append(el('b', '', String(v)), el('span', '', t));
+        box.append(c);
+      }
+      status.append(box);
+    }
+    status.classList.toggle('confirming', pursuitOn && ctl.phase === 'confirm');
+    if (headRef) status.append(headMini); // рамка с лицом — в углу подсказки, не над плитками
     // полоски света: у каждой цели своя фаза
     // тот же набор целей (например, пришёл только разбор хода) — слежение не начинается заново
     const idsKey = [...map.keys()].join('|');
@@ -2091,6 +2272,7 @@ function showTilesGame() {
       ids.forEach((id, i) => {
         const e = map.get(id)!;
         const dot = el('div', 'pdot'); // мягкая полоска света, идёт по рамке вокруг блока
+        if (pur.frozen) e.classList.add('frozen'); // без вспышки «ярко → тускло» на новом экране
         e.append(dot);
         // соседние цели — в разные стороны, так их движения не похожи друг на друга
         purEls.push({ id, el: e, dot, phase: ph[i], dir: i % 2 ? -1 : 1, edge: false });
@@ -2098,8 +2280,8 @@ function showTilesGame() {
       // один период на всех: свет обходит каждую рамку целиком за одно время,
       // фазы и стороны подобраны так, чтобы движения блоков не были похожи и свет не ехал рядом
       const frames = purEls.map((p) => { const r = p.el.getBoundingClientRect(); return { r, f: framePath(r, p.el.classList.contains('sector') ? 16 : 9) }; });
-      // не быстрее выбранной скорости ни на одном блоке; самый маленький — не медленнее 60 % от неё
-      const period = Math.min(Math.max(...frames.map((x) => x.f.periodMs)), Math.min(...frames.map((x) => x.f.periodMs)) / 0.6);
+      // не быстрее выбранной скорости ни на одном блоке (на маленьких свет просто медленнее)
+      const period = sharedPeriod(frames.map((x) => x.f.periodMs));
       const plan = arrangeFrames(frames.map(({ r, f }) => ({ cx: r.left + r.width / 2, cy: r.top + r.height / 2, hw: f.hw, hh: f.hh })), period);
       purEls.forEach((p, i) => { p.phase = plan[i].phase; p.dir = plan[i].dir; p.periodMs = period; });
       // «Ещё» вверху, «Пауза» слева, «Назад» внизу: свет ходит туда-обратно, у верха и низа — в противофазе
@@ -2120,27 +2302,50 @@ function showTilesGame() {
     }
     thinkSince = null; // новый экран: взгляд на доску считается заново
     nearSquares = new Set(flow.lookAt ? options.map((t) => t.arrow?.to ?? t.squares[0]).filter(Boolean) : []);
-    grid.dataset.n = String(grid.children.length);
-    grid.dataset.size = String(profile.size);
     if (kbd) (document.getElementById(kbd) ?? viewport.querySelector<HTMLElement>('.sector') ?? side.querySelector<HTMLElement>('.tile'))?.focus();
-    navRow.hidden = nav.length === 0;
-    const { step, help } = stepTexts();
-    status.replaceChildren();
-    // что сделал соперник и что под боем — до первого выбора игрока
-    if (ctl.phase === 'piece' && flow.step === 'type') {
-      if (T.botLine) status.append(el('div', 'tiles-news', T.botLine));
-      if (T.coachLine) status.append(el('div', 'tiles-coach', T.coachLine));
-      const tt = threatText(threats());
-      if (tt) status.append(el('div', 'tiles-threat', tt));
-    }
-    status.append(el('div', 'tiles-step', step), el('small', '', help));
-    status.classList.toggle('confirming', pursuitOn && ctl.phase === 'confirm');
-    if (headRef) status.append(headMini); // рамка с лицом — в углу подсказки, не над плитками
     gt.set(map, force);
     lastFocus = null;
     highlight(null);
+    helperMenu();
     if (ctl.phase === 'bot' && !T.botBusy && !T.botFailed) askBot();
     checkOver();
+  }
+
+  /**
+   * Меню помощника на паузе: редкие настройки — мышью или клавиатурой, не взглядом.
+   * Так у игрока на экране не больше 3 целей, а помощник может поменять всё.
+   */
+  function helperMenu() {
+    root.querySelector('.helper-menu-btn')?.remove();
+    root.querySelector('.helper-menu')?.remove();
+    if (!pursuitOn || ctl.phase !== 'paused' || flow.menu !== 'main') return;
+    const btn = el('button', 'help helper-menu-btn', 'Помощнику: другие настройки');
+    btn.tabIndex = 0;
+    btn.onclick = () => {
+      const open = root.querySelector('.helper-menu');
+      if (open) return open.remove();
+      const m = el('div', 'helper-menu');
+      m.append(el('h3', '', 'Настройки для помощника'));
+      const L = flow.labels;
+      const items: [string, string][] = [
+        ['color', `Играть за: ${L.color}`],
+        ['hold', `Время до выбора: ${L.hold}`],
+        ['size', `Плитки: ${L.size}`],
+        ['side', `Плитки: ${L.side}`],
+        ['threats', `Угрозы: ${L.threats}`],
+        ['blink', `Моргание: ${L.blink}`],
+        ['tune', 'Подстроить взгляд (около минуты)'],
+        ['recal', 'Полная настройка заново'],
+      ];
+      for (const [id, text] of items) {
+        const b = el('button', 'help', text);
+        b.onclick = () => { m.remove(); onActivate(id, null); };
+        m.append(b);
+      }
+      m.append(sendButton());
+      root.append(m);
+    };
+    root.append(btn);
   }
 
   /** Партия закончилась: запись в историю и предложение бота сильнее. */
@@ -2195,6 +2400,8 @@ function showTilesGame() {
   }
 
   function onActivate(id: string, fire: DwellFire | null) {
+    if (id === 'confirm') soundConfirm();
+    else soundPick();
     if (fire && fire.features.length) pending.push({ id, x: fire.center.x, y: fire.center.y, features: fire.features });
     if (id === 'back') pending = pending.slice(0, -2); // «Назад» и ошибочный выбор перед ним не учим
     // партия, прерванная посреди игры, тоже попадает в историю
@@ -2204,7 +2411,7 @@ function showTilesGame() {
     // новая партия: сначала выбор «Белыми / Чёрными»
     if (id === 'new-yes' || (id === 'new' && ctl.phase === 'over')) {
       newGameReset();
-      storage.set(SAVE_KEY, '');
+      saveGame('');
       handler = null;
       return chooseColor(true);
     }
@@ -2314,12 +2521,18 @@ function showTilesGame() {
         return showTilesGame();
       case 'recal':
         handler = null;
-        return profile.select === 'pursuit' ? runFollowSetup() : runCalibration();
+        return profile.select === 'pursuit' ? runFollowSetup(true) : runCalibration();
       case 'tune':
         handler = null;
         return runTune();
       case 'retry-bot':
         T.botFailed = flow.botFailed = false;
+        break;
+      case 'sound':
+        profile.sound = profile.sound === 'on' ? 'off' : 'on';
+        setSound(profile.sound === 'on');
+        saveProf();
+        if (profile.sound === 'on') soundPick();
         break;
       case 'new':
         newGameReset();
@@ -2364,10 +2577,16 @@ function showTilesGame() {
   async function askBot() {
     T.botBusy = true;
     const t0 = performance.now();
-    const move = await askBotMove(ctl.game.fen());
-    const wait = 700 - (performance.now() - t0);
+    const gameNo = play.gameNo;
+    const fen = ctl.game.fen();
+    const move = await askBotMove(fen, undefined, ctl.game.pgn());
+    // не раньше 0,7 с и не раньше, чем доедет своя фигура: ответ не обрывает свой ход на полпути
+    const wait = Math.max(700 - (performance.now() - t0), (T.animEnd ?? 0) - performance.now() + 150);
     if (wait > 0) await sleep(wait);
     T.botBusy = false;
+    // ответ опоздал: другая партия или позиция уже другая — он не про неё
+    if (tilesSession !== T) return; // экран уже другой: старая партия не просит ходов
+    if (gameNo !== play.gameNo || ctl.game.fen() !== fen) return T.render();
     if (ctl.phase !== 'bot') return T.render();
     if (!move) {
       // бот не ответил: ход игрока уже сохранён, предлагаем повторить
@@ -2375,6 +2594,7 @@ function showTilesGame() {
       return T.render();
     }
     ctl.applyBotMove(move);
+    soundOpponent();
     const last = ctl.game.history({ verbose: true }).at(-1)!;
     T.botLine = describeMove(ctl.game, last);
     T.botArrow = { from: last.from, to: last.to };
@@ -2420,9 +2640,14 @@ function showTilesGame() {
     if (reason === 'time') play.activeMs = 0;
     aborts.length = 0;
     flow.openBreak({ reason, slower: canSlower(), bigger: biggerSize(profile.size) !== null });
+    // через 20 секунд — мягкий сигнал: можно открыть глаза (игрок с закрытыми глазами не видит часы)
+    const gameNo = play.gameNo, offer = play.lastOffer;
+    setTimeout(() => { if (gameNo === play.gameNo && offer === play.lastOffer && ctl.phase === 'paused' && flow.menu === 'break') soundBreakDone(); }, 20000);
   }
 
   render();
+  // новый экран: огоньки стоят около секунды, как после выбора на том же экране, — глаза успевают найти цель
+  if (pursuitOn) pur.freeze(performance.now());
   askSuggestion();
   let lastState = '';
   let lastT: number | null = null;
@@ -2473,10 +2698,11 @@ function showTilesGame() {
         // рамка в углу: точка — где лицо относительно места настройки (зеркально, как в зеркале)
         headDot.style.transform = `translate(${Math.max(-1, Math.min(1, -o.dx / 0.24)) * 26}px, ${Math.max(-1, Math.min(1, o.dy / 0.24)) * 18}px)`;
         headMini.classList.toggle('bad', !o.ok);
-        if (o.ok) headBadSince = null;
-        else headBadSince ??= s.t;
+        // вернуть подсказку можно только после 0,5 с на месте: на границе она не мигает
+        if (o.ok) { headOkSince ??= s.t; if (s.t - headOkSince >= 500 || !headBad) headBadSince = null; }
+        else { headOkSince = null; headBadSince ??= s.t; }
         // голова долго не возвращается (сдвинули кресло или камеру) — новое место становится опорным
-        if (headBadSince !== null && s.t - headBadSince > 8000) {
+        if (!o.ok && headBadSince !== null && s.t - headBadSince > 8000) {
           const fr = featBuf.filter((b) => b.t > s.t - 1500).map((b) => b.f);
           const nr = headRefFrom(fr.length >= 20 ? fr : [...fr, ...Array(20).fill(s.features)]);
           if (nr) { Object.assign(headRef, nr); storage.set(HEADREF_KEY, JSON.stringify(nr)); }
@@ -2533,7 +2759,8 @@ function showTilesGame() {
           const log = ((sessionData.pursuit as unknown[]) ??= []);
           log.push({ t: Math.round(s.t), pick: purFire, sc });
           if (log.length > 400) log.shift();
-          storage.set('chess-gaze-pursuit-log', JSON.stringify(log)); // переживает перезапуск, уходит в «данные для Claude»
+          // в хранилище — не чаще раза в 10 с (и при выборе): журнал не должен вытеснять партию
+          if (purFire || s.t - lastLogSave > 10000) { lastLogSave = s.t; if (!storage.set('chess-gaze-pursuit-log', JSON.stringify(log))) { try { localStorage.removeItem('chess-gaze-pursuit-log'); } catch { /* нет доступа */ } } }
         }
         lastPurLog = s.t;
       }
@@ -2579,7 +2806,9 @@ function showTilesGame() {
     if (pursuitOn) {
       const active = st !== 'lost' && st !== 'settling' && (ctl.phase === 'piece' || ctl.phase === 'confirm');
       if (purFire) {
-        if ((purFire === 'back' || purFire === 'undo') && lastPick && !NAV_IDS.has(lastPick.id) && s.t - lastPick.t < 6000) strictness(1, 'ложный выбор');
+        // ошибкой считаем только очень быстрое «Назад» (до 2,5 с): игрок сразу понял, что выбрано не то.
+        // Обдуманное «Назад» — это «передумал», за него выбор строже не становится
+        if ((purFire === 'back' || purFire === 'undo') && lastPick && !NAV_IDS.has(lastPick.id) && s.t - lastPick.t < 2500) strictness(1, 'ложный выбор');
         lastPick = { id: purFire, t: s.t };
         struggleSince = s.t;
         struggleMax = 0;
@@ -2705,7 +2934,7 @@ function showGame() {
   };
   const ctl = new GameController(
     { needsZoom, save: saveGame },
-    storage.get(SAVE_KEY) || undefined,
+    readSave() || undefined,
   );
   (window as any).__game = ctl;
   const gt = new GazeTargets();

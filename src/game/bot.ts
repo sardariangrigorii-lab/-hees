@@ -108,6 +108,8 @@ function negamax(game: Chess, depth: number, alpha: number, beta: number, ply: n
   tick(s);
   const moves = game.moves({ verbose: true });
   if (moves.length === 0) return game.inCheck() ? -MATE + ply : 0;
+  // ничьи по правилам — ноль: выигрывающий бот не повторяет позицию и не тянет 50 ходов
+  if (ply > 0 && (game.isThreefoldRepetition() || game.isDrawByFiftyMoves() || game.isInsufficientMaterial())) return 0;
   if (depth === 0) return quiesce(game, alpha, beta, 3, s);
   let best = -Infinity;
   for (const m of orderMoves(moves)) {
@@ -165,8 +167,8 @@ function scoreRoot(game: Chess, moves: Move[], depth: number, margin: number, s:
  * Ход бота. Глубина растёт до уровня, пока хватает времени (1, 3 или 5 с по уровню);
  * если время вышло, используется последний полностью посчитанный результат.
  */
-export function chooseMove(fen: string, level: 1 | 2 | 3, random: () => number = Math.random, timeMs = [0, 1000, 3000, 5000][level]): BotMove | null {
-  const game = new Chess(fen);
+export function chooseMove(fen: string, level: 1 | 2 | 3, random: () => number = Math.random, timeMs = [0, 1000, 3000, 5000][level], pgn?: string): BotMove | null {
+  const game = fromPosition(fen, pgn);
   let moves = orderMoves(game.moves({ verbose: true }));
   if (moves.length === 0) return null;
   const s: Search = { nodes: 0, deadline: performance.now() + timeMs };
@@ -185,6 +187,18 @@ export function chooseMove(fen: string, level: 1 | 2 | 3, random: () => number =
   const ok = scored.filter((x) => x.v >= scored[0].v - tol);
   const pick = ok[Math.floor(random() * ok.length)];
   return { from: pick.m.from, to: pick.m.to, promotion: pick.m.promotion, san: pick.m.san };
+}
+
+/** Партия с историей (для правила повторения), если она есть и ведёт к той же позиции; иначе — по FEN. */
+function fromPosition(fen: string, pgn?: string): Chess {
+  if (pgn) {
+    try {
+      const g = new Chess();
+      g.loadPgn(pgn);
+      if (g.fen() === fen) return g;
+    } catch { /* испорченная запись — по FEN */ }
+  }
+  return new Chess(fen);
 }
 
 /** Несколько самых разумных ходов (для плиток «вероятные ходы»), лучшие — первыми. */

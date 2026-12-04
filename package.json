@@ -10,13 +10,14 @@
     "build": "npm run copy-wasm && tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "e2e": "node e2e/play.mjs"
+    "e2e": "node e2e/play.mjs && node e2e/journey.mjs"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^1.2.3",
     "chess.js": "^1.4.0"
   },
   "devDependencies": {
+    "playwright": "1.63.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
     "vitest": "^5.1.2"

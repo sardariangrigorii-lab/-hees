@@ -65,7 +65,8 @@ describe('плитки: размер страницы, пауза, отмена 
     const { ctl, flow } = make();
     flow.openBreak({ reason: 'tired', slower: true, bigger: true });
     expect(ctl.phase).toBe('paused');
-    expect(ids(flow)).toEqual(['resume', 'slower', 'bigger', 'tune']);
+    // не больше 3 целей: одно облегчение (медленнее важнее крупнее)
+    expect(ids(flow)).toEqual(['resume', 'slower', 'tune']);
     flow.activate('resume');
     expect(ctl.phase).toBe('piece');
   });
@@ -297,15 +298,19 @@ describe('крупный режим: доска по четвертям, пли�
     if (m.flow.step === 'piece') m.flow.activate('piece:d4');
     expect(m.flow.from).toBe('d4');
     expect(m.flow.pickingSector).toBe(true);
-    const qs = m.flow.sectors();
-    expect(qs.length).toBe(4);
+    // ходы во все 4 четверти: сначала половина доски (2 цели), потом четверть в ней
+    expect(m.flow.sectors().map((x) => x.q)).toEqual([10, 11]);
+    m.flow.activate('sector:11');
+    expect(m.flow.sectors().map((x) => x.q)).toEqual([1, 3]);
     m.flow.activate('sector:1');
     expect(m.flow.pickingSector).toBe(false);
     const t = ids(m.flow);
     expect(t.length).toBeLessThanOrEqual(4);
     expect(t.filter((x) => x.startsWith('move:')).every((x) => ['e', 'f', 'g', 'h'].includes(x[5]) && Number(x[6]) >= 5)).toBe(true);
     m.flow.activate('back');
-    expect(m.flow.pickingSector).toBe(true);
+    expect(m.flow.sectors().map((x) => x.q)).toEqual([1, 3]);
+    m.flow.activate('back');
+    expect(m.flow.sectors().map((x) => x.q)).toEqual([10, 11]);
   });
   it('при любом шаге и размере — не больше 4 плиток (по одной — не больше 3)', () => {
     for (const size of [4, 1] as const) {
@@ -402,5 +407,74 @@ describe('вероятные ходы и «Вернуть ход» на виду
     flow.activate('move:f3');
     expect(ctl.phase).toBe('confirm');
     expect(ids(flow)).toEqual(['confirm', 'back']);
+  });
+});
+
+describe('слежение: на экране не больше 3 целей со светом', () => {
+  // как в игре: крупный режим, деление пополам, «Ходить»
+  const pursuit = (pgn?: string) => {
+    const m = make(pgn);
+    m.flow.big = true;
+    m.flow.perPage = 4;
+    m.flow.twoPer = true;
+    m.flow.gate = true;
+    m.flow.restart();
+    return m;
+  };
+  /** цели экрана: плитки и (если выбирается четверть) части доски */
+  const targets = (flow: TileFlow) => {
+    const t = flow.tiles();
+    const board = flow.big && !flow.awaitGo && flow.pickingSector ? flow.sectors().length : 0;
+    return t.options.length + t.nav.length + board;
+  };
+  it('середина партии: фигуры во всех четвертях — сначала половина доски', () => {
+    const { flow } = pursuit(new Chess('r3k2r/ppp2ppp/2n5/3QN3/2B1P3/8/PPP2PPP/R1B1K2R w KQkq - 0 1').pgn());
+    flow.activate('go');
+    expect(flow.sectors().map((x) => x.q)).toEqual([10, 11]);
+    expect(targets(flow)).toBeLessThanOrEqual(3);
+    flow.activate('sector:10');
+    expect(targets(flow)).toBeLessThanOrEqual(3);
+    flow.activate('back');
+    expect(flow.sectors().map((x) => x.q)).toEqual([10, 11]);
+  });
+  it('пауза, «Ещё», подтверждение новой партии и перерыв', () => {
+    const { flow } = pursuit();
+    flow.activate('pause');
+    for (let i = 0; i < 8; i++) {
+      expect(targets(flow)).toBeLessThanOrEqual(3);
+      flow.activate('more');
+    }
+    flow.menu = 'main';
+    flow.activate('new');
+    expect(targets(flow)).toBeLessThanOrEqual(3);
+    flow.activate('menu-main');
+    flow.activate('resume');
+    flow.openBreak({ reason: 'tired', slower: true, bigger: true });
+    expect(targets(flow)).toBeLessThanOrEqual(3);
+  });
+  it('в паузе игрока — главное; редкие настройки у помощника', () => {
+    const { flow } = pursuit();
+    flow.activate('pause');
+    const seen = new Set<string>();
+    for (let i = 0; i < 8; i++) {
+      flow.tiles().options.forEach((t) => seen.add(t.id));
+      flow.activate('more');
+    }
+    for (const id of ['new', 'level', 'hints', 'speed', 'sound', 'resume']) expect(seen.has(id)).toBe(true);
+    for (const id of ['size', 'side', 'blink', 'recal']) expect(seen.has(id)).toBe(false);
+  });
+  it('1–2 варианта тоже отмечены синим и оранжевым', () => {
+    const { flow } = pursuit();
+    flow.activate('go');
+    flow.activate('sector:2');
+    // дошли до вариантов, где их 1–2: у каждого есть цвет группы, и он же на доске
+    for (let i = 0; i < 4 && flow.step !== 'move'; i++) {
+      const g = flow.tiles().options.find((t) => t.id.startsWith('grp:') || t.id.startsWith('piece:'));
+      if (!g) break;
+      flow.activate(g.id);
+    }
+    const opts = flow.tiles().options.filter((t) => t.id !== 'back');
+    expect(opts.every((t) => t.group === 0 || t.group === 1)).toBe(true);
+    expect(flow.groups.length).toBe(opts.length);
   });
 });

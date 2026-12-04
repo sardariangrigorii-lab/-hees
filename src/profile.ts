@@ -39,6 +39,8 @@ export interface Profile {
   /** за кого играть в следующей партии и за кого идёт текущая */
   color: 'w' | 'b';
   playing: 'w' | 'b';
+  /** звук: тихий щелчок при выборе, тон при ходе и ответе соперника */
+  sound: 'on' | 'off';
 }
 
 export const DEFAULT_PROFILE: Profile = {
@@ -60,6 +62,7 @@ export const DEFAULT_PROFILE: Profile = {
   edgeFlat: 0.7,
   color: 'w',
   playing: 'w',
+  sound: 'on',
 };
 
 const KEY = 'chess-gaze-profile';
@@ -98,6 +101,15 @@ export function loadProfile(): Profile {
   if (!(p.purMin >= 0.55 && p.purMin <= 0.72)) p.purMin = 0.68; // живой взгляд с веб-камеры редко даёт больше
   if (!(p.purHold >= 400 && p.purHold <= 900)) p.purHold = 500;
   if (p.light !== 'calm') p.light = 'normal';
+  if (p.sound !== 'off') p.sound = 'on';
+  // испорченные значения из старых версий — по умолчанию
+  if (!['off', 'star', 'coach'].includes(p.hints)) p.hints = DEFAULT_PROFILE.hints;
+  if (p.side !== 'left') p.side = 'right';
+  if (!['auto', 'eyes', 'head'].includes(p.input)) p.input = 'auto';
+  if (!['slow', 'mid', 'fast'].includes(p.speed)) p.speed = 'mid';
+  if (!(p.breakMin >= 5 && p.breakMin <= 120)) p.breakMin = 15;
+  for (const k of ['threats', 'blink', 'sizeManual'] as const) if (typeof p[k] !== 'boolean') p[k] = DEFAULT_PROFILE[k];
+  if (p.headMoves !== true && p.headMoves !== false) p.headMoves = null;
   if (p.holdManual !== undefined && ![500, 800, 1200].includes(p.holdManual)) delete p.holdManual;
   if (!(p.edgeMin >= 0.6 && p.edgeMin <= 0.7)) p.edgeMin = 0.65; // живой взгляд у краёв экрана редко даёт больше
   if (!(p.edgeFlat >= 0.7 && p.edgeFlat <= 0.8)) p.edgeFlat = 0.7;

@@ -362,7 +362,9 @@ async function arm(page, off = { x: 0, y: 0 }) {
   await lookAt(page, '.viewport', 600);
   const cb = await page.locator('#tile-confirm').boundingBox();
   const bb = await page.locator('#tile-back').boundingBox();
-  check(bb.height >= cb.height * 0.95, '«Назад» такой же высоты, как «Подтвердить»');
+  const vb = await page.locator('.viewport').boundingBox();
+  // одна раскладка: «Назад» — всегда большой блок под доской, на всю её ширину
+  check(bb.y >= vb.y + vb.height - 2 && bb.width >= vb.width * 0.95 && bb.height >= 150, `«Назад» — большой блок под доской (${Math.round(bb.width)}×${Math.round(bb.height)}), «Подтвердить» справа (${Math.round(cb.width)}×${Math.round(cb.height)})`);
   await page.screenshot({ path: out + 'big-confirm.png' });
   await lookAt(page, '#tile-confirm', 3800);
   check(await page.evaluate(() => window.__game.game.get('f3')?.type === 'n'), 'ход Кf3 подтверждён');
@@ -560,7 +562,7 @@ async function arm(page, off = { x: 0, y: 0 }) {
   check(!!cal && cal.medians.length === 4, `калибровка завершилась, проверено точек: ${cal?.medians.length}`);
   check(!!cal && cal.med < cal.cell * 0.6, `ошибка на независимых точках ${Math.round(cal?.med)} px при клетке ${cal?.cell} px`);
   await page.screenshot({ path: out + 'results.png' });
-  await lookAt(page, '.half.primary', 2500);
+  await lookAt(page, '.half.primary', 4500); // первые 2 с после появления экрана выбор не засчитывается
   check((await page.evaluate(() => window.__game?.phase)) === 'piece', 'взгляд на «Играть» открывает партию');
   // следующий запуск: калибровка сохранена — только 2 точки проверки и сразу игра
   await page.evaluate(() => sessionStorage.setItem('keep', '1'));
@@ -620,7 +622,7 @@ async function arm(page, off = { x: 0, y: 0 }) {
   const res = await page.evaluate(() => window.__session.followTrial);
   const ids = Object.keys(res ?? {});
   check(ids.length === 8 && ids.every((k) => res[k].own > 0.8), 'каждая цель узнаётся: ' + ids.map((k) => `${k} ${res[k].own.toFixed(2)}/${res[k].other.toFixed(2)}`).join(', '));
-  check(/Чем играете/.test(await page.locator('.summary').innerText()), 'после настройки — выбор «белыми или чёрными»');
+  check(/Чем играете|как в прошлый раз/.test(await page.locator('.summary').innerText()), 'после настройки — выбор цвета');
   await page.screenshot({ path: out + 'choose-color.png' });
   // «Чёрными» — следить за светом по рамке правой половины
   await page.waitForTimeout(2100);

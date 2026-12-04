@@ -1,5 +1,7 @@
 name: Тесты и публикация на GitHub Pages
 
+# Сайт обновляется только из основной ветки и только если прошли все проверки:
+# тесты, сборка и два сквозных прогона в браузере (весь путь игрока синтетическими глазами).
 on:
   push:
   workflow_dispatch:
@@ -9,9 +11,11 @@ permissions:
   pages: write
   id-token: write
 
+# у каждой ветки свои проверки: push в другую ветку не отменяет выкладку основной;
+# в основной ветке запуск не отменяется вовсе — выкладка не обрывается на полпути
 concurrency:
-  group: pages
-  cancel-in-progress: true
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_name != github.event.repository.default_branch }}
 
 jobs:
   build:
@@ -25,15 +29,61 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist
+          retention-days: 7
+
+  e2e:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [journey, play]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - run: npx playwright install --with-deps chromium
+      - run: node e2e/${{ matrix.script }}.mjs
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-${{ matrix.script }}
+          path: e2e/out
+          retention-days: 7
+
+  pages:
+    if: github.ref_name == github.event.repository.default_branch
+    needs: [build, e2e]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
       - uses: actions/upload-pages-artifact@v3
-        if: github.ref_name == github.event.repository.default_branch
         with:
           path: dist
 
   deploy:
     if: github.ref_name == github.event.repository.default_branch
-    needs: build
+    needs: pages
     runs-on: ubuntu-latest
+    # выкладка не отменяется следующим push: сайт не остаётся наполовину старым
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

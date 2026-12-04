@@ -7,7 +7,10 @@ const mp = JSON.parse(readFileSync(new URL('./node_modules/@mediapipe/tasks-visi
 // base './' — чтобы сборка работала из любой папки, в том числе на GitHub Pages.
 export default defineConfig({
   base: './',
-  build: { target: 'es2022' },
+  build: {
+    target: 'es2022',
+    rollupOptions: { input: { main: 'index.html', bots: 'smart-bots/index.html', coach: 'smart-bots/coach.html' } },
+  },
   worker: { format: 'es' },
   define: { __MP_VER__: JSON.stringify(mp) },
   test: { include: ['tests/**/*.test.ts'], environment: 'node' },

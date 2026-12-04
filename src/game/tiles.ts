@@ -26,6 +26,7 @@ export interface MenuLabels {
   select: string;
   color: string;
   hold: string;
+  sound: string;
 }
 
 /** Что предложить в перерыве. */
@@ -41,7 +42,7 @@ export type Menu = 'main' | 'break' | 'confirm-new';
 /** Действие, которое выполняет сама игра (настройка, перекалибровка и т. п.). */
 export type Action =
   | 'speed' | 'hold' | 'level' | 'hints' | 'size' | 'threats' | 'blink' | 'side' | 'select' | 'color'
-  | 'recal' | 'tune' | 'undo' | 'new' | 'level-up' | 'slower' | 'bigger' | 'resume' | 'retry-bot';
+  | 'recal' | 'tune' | 'undo' | 'new' | 'level-up' | 'slower' | 'bigger' | 'resume' | 'retry-bot' | 'sound';
 
 const GLYPH: Record<string, string> = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
 
@@ -78,7 +79,7 @@ export class TileFlow {
   /** сколько плиток с вариантами на экране: 6 (2×3), 4 (2×2) или 1 */
   perPage = PER_PAGE;
   /** подписи настроек на паузе */
-  labels: MenuLabels = { speed: '', level: '', hints: '', size: '', threats: '', blink: '', side: '', select: '', color: '', hold: '' };
+  labels: MenuLabels = { speed: '', level: '', hints: '', size: '', threats: '', blink: '', side: '', select: '', color: '', hold: '', sound: '' };
   menu: Menu = 'main';
   breakOffer: BreakOffer | null = null;
   /** после партии: предложить бота сильнее */
@@ -102,6 +103,15 @@ export class TileFlow {
   sector: number | null = null;
   /** четверть доски, куда пойдёт фигура (когда ходов много) */
   destSector: number | null = null;
+  /**
+   * Больше 2 четвертей — сначала половина доски (левая или правая): на экране не больше 3 целей.
+   * 0 — четверти 0 и 2 (колонка a–d), 1 — четверти 1 и 3 (e–h). Для выбора фигуры и для выбора клетки — свои.
+   */
+  boardHalf: number | null = null;
+  destHalf: number | null = null;
+  /** четверть выбрана сама (в половине была одна) — «Назад» ведёт сразу к половинам */
+  private autoQuarter = false;
+  private autoDest = false;
   /** вероятные ходы (считает бот): показываются первыми плитками в крупном режиме */
   likely: { from: string; to: string; promotion?: string }[] = [];
   /** игрок выбрал «Другой ход» — вероятные ходы не показываем до следующего хода */
@@ -134,6 +144,8 @@ export class TileFlow {
     this.lookAt = null;
     this.sector = null;
     this.destSector = null;
+    this.boardHalf = this.destHalf = null;
+    this.autoQuarter = this.autoDest = false;
     this.skipLikely = false;
     this.fromNear = false;
     this.type = this.from = null;
@@ -212,6 +224,12 @@ export class TileFlow {
     for (let q = 0; q < 4; q++) {
       const squares = list.filter((x) => quadrantOf(x) === q).sort(bySquare);
       if (squares.length) out.push({ q, squares });
+    }
+    const half = this.step === 'move' ? this.destHalf : this.boardHalf;
+    if (half !== null) return out.filter((x) => x.q % 2 === half);
+    // больше 2 четвертей — сначала половина доски: q 10 — колонки a–d, q 11 — e–h
+    if (out.length > 2) {
+      return [0, 1].map((c) => ({ q: 10 + c, squares: out.filter((x) => x.q % 2 === c).flatMap((x) => x.squares).sort(bySquare) })).filter((x) => x.squares.length);
     }
     return out;
   }
@@ -410,15 +428,27 @@ export class TileFlow {
     }
     if (this.menu === 'break') {
       const o = this.breakOffer;
+      // не больше 3 целей: «Продолжить», одно облегчение и «Подстроить»
       const out: Tile[] = [{ id: 'resume', label: 'Продолжить', sub: 'когда отдохнёте', squares: [], primary: true }];
-      if (o?.slower) out.push({ id: 'slower', label: 'Медленнее', sub: 'дольше держать взгляд', squares: [] });
-      if (o?.bigger) out.push({ id: 'bigger', label: 'Плитки крупнее', squares: [] });
-      out.push({ id: 'tune', label: 'Подстроить', sub: '5 точек, полминуты', squares: [] });
+      if (o?.slower) out.push({ id: 'slower', label: 'Медленнее', sub: 'спокойный огонёк', squares: [] });
+      else if (o?.bigger) out.push({ id: 'bigger', label: 'Плитки крупнее', squares: [] });
+      out.push({ id: 'tune', label: 'Подстроить', sub: 'около минуты', squares: [] });
       return out;
     }
     const L = this.labels;
     const out: Tile[] = [];
     if (this.ctl.canUndo()) out.push({ id: 'undo', label: 'Вернуть ход', sub: 'свой и ответ соперника', squares: [] });
+    if (this.twoPer) {
+      // меню игрока — только то, что меняют во время игры; остальное — в меню помощника (мышью)
+      out.push(
+        { id: 'new', label: 'Новая партия', squares: [] },
+        { id: 'level', label: 'Сила бота', sub: L.level, squares: [] },
+        { id: 'hints', label: 'Подсказки', sub: L.hints, squares: [] },
+        { id: 'speed', label: 'Скорость огонька', sub: L.speed, squares: [] },
+        { id: 'sound', label: 'Звук', sub: L.sound, squares: [] },
+      );
+      return out;
+    }
     out.push(
       { id: 'color', label: 'Играть за', sub: L.color, squares: [] },
       { id: 'level', label: 'Сила бота', sub: L.level, squares: [] },
@@ -450,7 +480,8 @@ export class TileFlow {
     // «Ещё» — не плитка, а свет вдоль верхнего края экрана
     // слежение: по одной фигуре (или клетке) на экране — крупно; остальные — плиткой «Ещё»
     if (this.twoPer && this.ctl.phase === 'piece') return { per: Math.max(1, n), paged: false }; // деление пополам: не больше 2 вариантов
-    const cap = (this.perPage === 1 ? 2 : 4) - reserved; // мест под варианты при одной странице
+    // слежение: не больше 3 целей на экране вместе с «Продолжить» и «Ещё»
+    const cap = (this.twoPer ? 3 : this.perPage === 1 ? 2 : 4) - reserved; // мест под варианты при одной странице
     if (n <= cap) return { per: Math.max(1, cap), paged: false };
     return { per: Math.max(1, cap - 1), paged: true }; // одно место занимает «Ещё»
   }
@@ -543,7 +574,12 @@ export class TileFlow {
     const keep = this.narrowed();
     const items = keep ? all.filter((t) => keep.includes(t.id)) : all;
     this.halfGroups = [];
-    if (items.length <= 2) return items;
+    this.pairMarks = [];
+    // 1–2 варианта: без деления, но тоже синим и оранжевым — на доске сразу видно, где какая клетка
+    if (items.length <= 2) {
+      this.pairMarks = items.map((t) => [t]);
+      return items.map((t, k) => ({ ...t, group: k as 0 | 1 }));
+    }
     // по месту на экране: слева направо и сверху вниз (у чёрных доска перевёрнута)
     const flip = this.ctl.player === 'b';
     const f = (t: Tile) => { const x = TileFlow.sqOf(t).charCodeAt(0) - 97; return flip ? 7 - x : x; };
@@ -564,12 +600,15 @@ export class TileFlow {
   }
   /** группы на экране сейчас (для подсветки на доске) */
   get groups(): { squares: string[] }[] {
-    return this.halfGroups.map((g) => ({ squares: g.map((t) => TileFlow.sqOf(t)) }));
+    return (this.halfGroups.length ? this.halfGroups : this.pairMarks).map((g) => ({ squares: g.map((t) => TileFlow.sqOf(t)) }));
   }
+  /** 1–2 варианта без деления: какой клеткой отметить каждый на доске */
+  private pairMarks: Tile[][] = [];
 
   /** Плитки крупного режима: всего не больше 4 (2 × 2), все одного размера. */
   private bigTiles(): { options: Tile[]; nav: Tile[] } {
     this.halfGroups = [];
+    this.pairMarks = [];
     const { items, reserved } = this.bigItems();
     const { per, paged } = this.bigPaging(items.length, reserved.length);
     const pages = Math.max(1, Math.ceil(items.length / per));
@@ -637,6 +676,7 @@ export class TileFlow {
       case 'recal':
       case 'tune':
       case 'retry-bot':
+      case 'sound':
         return { moved: false, action: kind };
       case 'go':
         this.armed = true;
@@ -689,11 +729,30 @@ export class TileFlow {
         this.lookAt = null; // ходы — уже по новому взгляду на доску
         return { moved: false };
       case 'sector':
+        if (Number(val) >= 10) {
+          // половина доски: дальше — четверти в ней (одна — выбирается сама)
+          const half = Number(val) - 10;
+          this.page = 0;
+          if (this.step === 'move') {
+            this.destHalf = half;
+            const qs = this.sectors();
+            if (qs.length === 1) { this.destSector = qs[0].q; this.autoDest = true; }
+            return { moved: false };
+          }
+          this.boardHalf = half;
+          const qs = this.sectors();
+          if (qs.length !== 1) return { moved: false };
+          const r = this.activate(`sector:${qs[0].q}`);
+          this.autoQuarter = true;
+          return r;
+        }
         if (this.step === 'move') {
           this.destSector = Number(val);
+          this.autoDest = false;
           this.page = 0;
           return { moved: false };
         }
+        this.autoQuarter = false;
         this.sector = Number(val);
         this.step = 'piece';
         this.page = 0;
@@ -779,6 +838,11 @@ export class TileFlow {
       this.narrow.ids.pop();
       return { moved: false };
     }
+    if (ph === 'piece' && this.step === 'type' && this.boardHalf !== null) {
+      // с четвертей половины — обратно к двум половинам доски
+      this.boardHalf = null;
+      return { moved: false };
+    }
     if (this.gate && this.armed && ph === 'piece' && this.step === 'type') {
       // с четвертей — обратно к спокойной доске («Ходить», «Пауза», «Вернуть ход»)
       this.armed = false;
@@ -804,6 +868,11 @@ export class TileFlow {
     }
     if (this.step === 'move' && this.destSector !== null) {
       this.destSector = null;
+      if (this.autoDest) { this.destHalf = null; this.autoDest = false; }
+      return { moved: false };
+    }
+    if (this.step === 'move' && this.destHalf !== null) {
+      this.destHalf = null;
       return { moved: false };
     }
     if (this.step === 'move' && this.fromNear) {
@@ -820,6 +889,7 @@ export class TileFlow {
         this.step = 'type';
         this.type = null;
         this.sector = null;
+        if (this.autoQuarter) { this.boardHalf = null; this.autoQuarter = false; }
       }
       this.from = null;
       this.skipped.piece = false;
@@ -829,6 +899,8 @@ export class TileFlow {
       this.step = 'type';
       this.type = null;
       this.sector = null;
+      // четверть выбралась сама — назад сразу к половинам доски
+      if (this.autoQuarter) { this.boardHalf = null; this.autoQuarter = false; }
     }
     return { moved: false };
   }

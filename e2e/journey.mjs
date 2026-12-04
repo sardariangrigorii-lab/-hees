@@ -16,6 +16,22 @@ page.on('pageerror', (e) => errors.push('pageerror ' + e));
 page.on('console', (m) => m.type() === 'error' && errors.push('console ' + m.text()));
 let failed = 0; const check = (ok, msg) => { console.log(`${ok ? '✓' : '✗'} ${msg}`); if (!ok) failed++; };
 const OFF = { x: 40, y: 30 };
+// правила, которые проверяются на каждом экране: не больше 3 огоньков, огонёк не быстрее 200 px/с
+await page.addInitScript(() => {
+  const inv = (window.__inv = { maxDots: 0, dotsAt: '', maxSpeed: 0, speedAt: '' });
+  setInterval(() => {
+    const dots = [...document.querySelectorAll('.pdot')].filter((d) => d.getClientRects().length && getComputedStyle(d).visibility !== 'hidden');
+    const where = () => (document.querySelector('.tiles-step, .summary, .follow-note')?.textContent ?? '').slice(0, 60);
+    if (dots.length > inv.maxDots) { inv.maxDots = dots.length; inv.dotsAt = where(); }
+    for (const p of [window.__pur, window.__purH]) {
+      for (const t of p?.targets ?? []) {
+        if (t.shape !== 'rect' || !t.periodMs) continue;
+        const v = (4 * (t.hw + t.hh) * 1000) / t.periodMs;
+        if (v > inv.maxSpeed) { inv.maxSpeed = v; inv.speedAt = `${t.id} ${where()}`; }
+      }
+    }
+  }, 250);
+});
 // SHOTS=1: снимки всех экранов для просмотра дизайна (каждый — один раз)
 const shotsDone = new Set();
 await mkdir(out + 'screens/', { recursive: true });
@@ -36,6 +52,11 @@ async function followSel(sel, ms = 15000) {
     await page.waitForTimeout(25);
   }
   return null;
+}
+async function checkInv(label) {
+  const inv = await page.evaluate(() => window.__inv);
+  check(inv.maxDots <= 3, `${label}: на экране не больше 3 огоньков (было ${inv.maxDots}: ${inv.dotsAt})`);
+  check(inv.maxSpeed <= 202, `${label}: огонёк не быстрее 200 px/с (самый быстрый ${Math.round(inv.maxSpeed)}: ${inv.speedAt})`);
 }
 async function setupFlow(label) {
   // главная → «Старт» → отсчёт → точки → обвод → выбор цвета
@@ -89,12 +110,18 @@ async function pickColor(side) {
     }
   };
   const summary = () => page.locator('.summary').innerText({ timeout: 200 }).catch(() => '');
-  await follow(side === 'b' ? '.half:not(.primary)' : '.half.primary', async () => /Играть/.test(await summary()));
   const want = side === 'b' ? 'чёрными' : 'белыми';
-  check((await summary()).includes('Играть ' + want), `подтверждение цвета: «Играть ${want}?» или «Назад»`);
-  await page.waitForTimeout(400);
-  await shot('06b-color-confirm');
-  await page.waitForTimeout(1800);
+  // цвет как в прошлый раз — одним выбором; другой — «Другой цвет» и подтверждение
+  const first = await page.locator('.half.primary').innerText({ timeout: 500 }).catch(() => '');
+  if ((await summary()).includes('Играете ' + want) || first.toLowerCase().includes(want)) {
+    check(true, `цвет как в прошлый раз (${want}) — одним выбором`);
+  } else {
+    await follow('.half:not(.primary)', async () => /Играть /.test(await summary()));
+    check((await summary()).includes('Играть ' + want), `другой цвет с подтверждением: «Играть ${want}?» или «Назад»`);
+    await page.waitForTimeout(400);
+    await shot('06b-color-confirm');
+    await page.waitForTimeout(1800);
+  }
   await follow('.half.primary', () => page.locator('.countdown').count());
   const seen = [];
   for (let k = 0; k < 50; k++) { const t = await page.locator('.countdown').innerText({ timeout: 100 }).catch(() => null); if (t) await shot('07-countdown-game'); if (t && seen[seen.length - 1] !== t) seen.push(t); if (await page.evaluate(() => !!document.querySelector('.game'))) break; await page.waitForTimeout(100); }
@@ -114,11 +141,15 @@ const st = () => page.evaluate(() => ({ ph: window.__game.phase, step: window.__
 async function makeMove(label) {
   await page.waitForFunction(() => window.__game.phase === 'piece', null, { timeout: 25000 });
   await arm();
-  const sid = await page.evaluate(() => document.querySelector('.sector .pdot').parentElement.id);
   await shot('09-quarters');
-  const p1 = await followSel('#' + sid);
-  check(p1 === 'sector:' + sid.slice(7), `${label}: четверть ${sid} (${p1})`);
-  await page.waitForTimeout(1300);
+  // половина доски (если четвертей больше двух), потом четверть
+  for (let k = 0; k < 2; k++) {
+    if (!(await page.locator('.sector .pdot').count()) || (await st()).step !== 'type') break;
+    const sid = await page.evaluate(() => document.querySelector('.sector .pdot').parentElement.id);
+    const p1 = await followSel('#' + sid);
+    check(p1 === 'sector:' + sid.slice(7), `${label}: ${Number(sid.slice(7)) >= 10 ? 'половина доски' : 'четверть'} ${sid} (${p1})`);
+    await page.waitForTimeout(1300);
+  }
   let s = await st();
   await page.waitForTimeout(600);
   await shot('10-pieces-halves');
@@ -172,9 +203,12 @@ await page.waitForSelector('.sector .pdot', { timeout: 10000 }).catch(async () =
   console.log('нет четвертей:', JSON.stringify(await st()), await page.evaluate(() => [...document.querySelectorAll('.tile, .sector')].map((e) => e.id + ':' + e.textContent.slice(0, 30)).join(' | ')));
   await page.screenshot({ path: out + 'no-sectors.png' });
 });
-const sid = await page.evaluate(() => document.querySelector('.sector .pdot').parentElement.id);
-await followSel('#' + sid);
-await page.waitForTimeout(1300);
+for (let k = 0; k < 2; k++) {
+  if (!(await page.locator('.sector .pdot').count()) || (await st()).step !== 'type') break;
+  const sid = await page.evaluate(() => document.querySelector('.sector .pdot').parentElement.id);
+  await followSel('#' + sid);
+  await page.waitForTimeout(1300);
+}
 const pages = await page.evaluate(() => window.__flow.pages());
 void pages;
 const choices = await page.locator('.tiles-grid .tile:not(#tile-back)').count();
@@ -193,8 +227,11 @@ check((await followSel('#tile-back')) === 'back', '«Назад» сработа
 await page.waitForTimeout(1300);
 check((await st()).step === 'type', '«Назад» вернул к четвертям');
 check(!(await page.locator('#tile-pause').count()), 'на четвертях нет «Паузы» сбоку');
-check((await followSel('#tile-back')) === 'back', '«Назад» с четвертей — к спокойной доске');
-await page.waitForTimeout(1300);
+// с четвертей половины — к половинам, оттуда — к спокойной доске
+for (let k = 0; k < 3 && !(await page.locator('#tile-go').count()); k++) {
+  check((await followSel('#tile-back')) === 'back', `«Назад» ${k + 1}`);
+  await page.waitForTimeout(1300);
+}
 check(await page.isVisible('#tile-go') && !(await page.locator('.sector').count()), 'снова спокойная доска и «Ходить»');
 // голова ушла от места настройки — выбор на паузе и крупная подсказка, куда вернуться
 await page.evaluate(() => { window.__headShift = 0.3; });
@@ -202,7 +239,7 @@ await page.waitForTimeout(1500);
 check(await page.isVisible('.head-warn') && /вправо/.test(await page.locator('.head-warn').innerText()), '«Верните голову чуть вправо», выбор на паузе');
 await shot('08b-head-warn');
 await page.evaluate(() => { window.__headShift = 0; });
-await page.waitForTimeout(600);
+await page.waitForTimeout(1100); // подсказка уходит после 0,5 с на месте (не мигает на границе)
 check(!(await page.isVisible('.head-warn')), 'голова на месте — подсказка исчезла');
 // «Вернуть ход»
 const h1 = (await st()).h;
@@ -219,7 +256,7 @@ await page.waitForTimeout(1300);
 check((await st()).ph === 'paused', 'пауза открылась');
 await page.waitForTimeout(600);
 await shot('13-pause');
-for (let k = 0; k < 6 && !(await page.isVisible('#tile-new')); k++) { await followSel('#tile-more'); await page.waitForTimeout(1300); }
+for (let k = 0; k < 8 && !(await page.isVisible('#tile-new')); k++) { await followSel('#tile-more'); await page.waitForTimeout(1300); }
 check((await followSel('#tile-new')) === 'new', '«Новая партия»');
 await page.waitForTimeout(1300);
 await shot('14-new-game-confirm');
@@ -230,6 +267,7 @@ await pickColor('w');
 s = await st();
 check(s.player === 'w' && s.h === 0, `за белых, партия с нуля (${JSON.stringify(s)})`);
 await makeMove('ход за белых');
+await checkInv('первый запуск');
 // ---- повторный запуск: 2 точки
 await page.evaluate(() => sessionStorage.setItem('keep', '1'));
 await page.goto(base + '?synthetic=1&blinks=1&snoise=0.006');
@@ -246,6 +284,7 @@ await page.waitForFunction(() => !!window.__game, null, { timeout: 8000 }).catch
 await page.waitForTimeout(500);
 const sc = await st().catch(() => null);
 check(!!sc && sc.player === 'w' && sc.h >= 2, `«Продолжить»: та же партия за белых (${JSON.stringify(sc)})`);
+await checkInv('повторный запуск');
 check(errors.length === 0, `ошибок в консоли нет ${errors.slice(0, 5).join(' | ')}`);
 await browser.close(); server.close();
 console.log(failed ? `\nНе прошло: ${failed}` : '\nВсе проверки прошли');

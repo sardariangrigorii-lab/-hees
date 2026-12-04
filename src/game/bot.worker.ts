@@ -2,7 +2,7 @@
 import { analyse, chooseMove, topMoves } from './bot';
 
 type Req =
-  | { id: number; kind?: 'move'; fen: string; level: 1 | 2 | 3; timeMs?: number }
+  | { id: number; kind?: 'move'; fen: string; level: 1 | 2 | 3; timeMs?: number; pgn?: string }
   | { id: number; kind: 'analyse'; fen: string; played: { from: string; to: string; promotion?: string } }
   | { id: number; kind: 'top'; fen: string; n: number };
 
@@ -16,6 +16,6 @@ self.onmessage = (e: MessageEvent<Req>) => {
     (self as unknown as Worker).postMessage({ id: r.id, top: topMoves(r.fen, r.n) });
     return;
   }
-  const move = chooseMove(r.fen, r.level, Math.random, r.timeMs);
+  const move = chooseMove(r.fen, r.level, Math.random, r.timeMs ?? [0, 1000, 3000, 5000][r.level], r.pgn);
   (self as unknown as Worker).postMessage({ id: r.id, move });
 };

@@ -1,0 +1,21 @@
+.editorial .detail-copy{justify-content:center;gap:7px}
+.editorial .direction-copy{display:grid;gap:8px}
+.editorial .direction-copy p{margin:0}
+.editorial .detail-copy h2{margin:4px 0 0;padding-top:0}
+.editorial .detail-copy .availability{margin:0}
+.editorial .detail-copy .lesson-flow{margin:0}
+.editorial .detail-copy .lesson-flow h2{margin:0 0 3px}
+@media(min-width:900px) and (max-height:700px){
+ .editorial .detail-copy{gap:4px}
+ .editorial .direction-copy{gap:4px}
+ .editorial .direction-copy p{line-height:1.28}
+ .editorial .detail-copy h2{margin-top:2px}
+}
+@media(min-width:900px) and (max-height:590px){
+ .editorial-body{grid-template-columns:minmax(0,.52fr) minmax(0,1.48fr);padding-inline:19px}
+ .editorial-heading h1{font-size:clamp(1.55rem,2.85vw,2.1rem)}
+ .editorial .detail-copy{gap:3px}
+ .editorial .detail-copy h2{margin-block:2px 0;font-size:1.04rem}
+ .editorial .direction-copy p{font-size:.8rem;line-height:1.22}
+ .editorial .detail-copy .lesson-flow{padding-block:3px}
+}

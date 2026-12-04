@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0e1d19">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Умные Шахматы">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="apple-touch-icon" href="./icon.svg">
+  <title>Умные Шахматы · Шахматная академия</title>
+  <link rel="stylesheet" href="./wizard.css?v=player-28b">
+</head>
+<body>
+  <div class="app">
+    <!-- ВЕРХНЯЯ ПАНЕЛЬ -->
+    <header class="topbar">
+      <button type="button" class="brand" id="btn-home" aria-label="На главную страницу">
+        <span class="brand-mark" aria-hidden="true">♞</span>
+        <span class="brand-text">
+          <strong class="brand-title">Умные Шахматы</strong>
+          <small class="brand-sub" id="top-subtitle">Шахматная академия</small>
+        </span>
+      </button>
+
+      <div class="top-actions">
+        <button type="button" class="chip-btn" id="btn-comfort" aria-label="Настройки удобства" aria-expanded="false" aria-controls="comfort-drawer">
+          <span aria-hidden="true">✦</span> <span class="hide-xs">Удобство</span>
+        </button>
+        <button type="button" class="chip-btn active" id="btn-voice" aria-label="Озвучивать подсказки" aria-pressed="true" title="Голосовые подсказки">
+          <span id="voice-ico" aria-hidden="true">🔊</span>
+        </button>
+        <button type="button" class="chip-btn" id="btn-mic" aria-label="Голосовые команды" aria-pressed="false" title="Голосовое управление">
+          <span aria-hidden="true">🎤</span> <span class="hide-xs">Голос</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ПАНЕЛЬ КОМФОРТА (БЕЗ МЕДИЦИНСКИХ ДИАГНОЗОВ — ПО МЕТОДИКЕ) -->
+    <section class="comfort-drawer" id="comfort-drawer" hidden aria-label="Настройки удобства">
+      <div class="comfort-head">
+        <div>
+          <strong>Как Вам удобнее заниматься?</strong>
+          <p>Можно сочетать любые режимы — настройки действуют сразу на всех экранах.</p>
+        </div>
+        <button type="button" class="ghost-btn" id="btn-comfort-close">Готово</button>
+      </div>
+      <div class="comfort-grid">
+        <label class="comfort-opt">
+          <input type="checkbox" id="opt-voice" checked>
+          <span>
+            <strong>🔊 Вести голосом</strong>
+            <small>Озвучивать шаги, ходы и проверенные клетки</small>
+          </span>
+        </label>
+        <label class="comfort-opt">
+          <input type="checkbox" id="opt-contrast">
+          <span>
+            <strong>👁 Крупно и контрастно</strong>
+            <small>Увеличенный шрифт, чёткие контуры и крупные кнопки</small>
+          </span>
+        </label>
+        <label class="comfort-opt">
+          <input type="checkbox" id="opt-mute">
+          <span>
+            <strong>🔇 Только текст на экране</strong>
+            <small>Все сообщения остаются на экране. Микрофон включается отдельно.</small>
+          </span>
+        </label>
+        <label class="comfort-opt">
+          <input type="checkbox" id="opt-quiet">
+          <span>
+            <strong>🌿 Спокойный темп</strong>
+            <small>Без таймера, без резких анимаций, пауза в любой момент</small>
+          </span>
+        </label>
+      </div>
+    </section>
+
+    <main class="main-area">
+      <!-- ЭКРАН 1: ЧИСТАЯ ОБЛОЖКА -->
+      <section class="view view-home" id="screen-home" aria-labelledby="hero-heading">
+        <div class="hero-layout">
+          <div class="hero-copy">
+            <p class="eyebrow">Шахматная академия</p>
+            <h1 id="hero-heading" tabindex="-1">С чего начнём?</h1>
+            <p class="hero-lead">Выберите урок, потренируйтесь или сыграйте партию на доске и планшете.</p>
+            <div class="hero-cta-row">
+              <button type="button" class="btn-primary btn-hero" id="btn-start">
+                <span>Начать</span>
+                <span aria-hidden="true">→</span>
+              </button>
+            </div>
+          </div>
+
+          <figure class="hero-visual">
+            <div class="arch-frame">
+              <img src="./board.jpg" width="1280" height="960" alt="Деревянная шахматная доска с рельефными координатами и планшетом">
+
+            </div>
+          </figure>
+        </div>
+
+
+      </section>
+
+      <section class="view" id="screen-profile" hidden aria-labelledby="profile-title">
+        <h2 id="profile-title" tabindex="-1">Как вам удобнее играть?</h2>
+        <fieldset><legend>Кто играет?</legend><div id="age-grid" class="choice-grid"></div></fieldset>
+        <fieldset><legend>Подсказки и управление</legend>
+          <p>Можно выбрать несколько вариантов или сразу перейти к занятиям.</p>
+          <div id="access-grid" class="choice-grid"></div>
+        </fieldset>
+        <div class="profile-footer"><button class="btn-primary" id="profile-next">К занятиям →</button></div>
+      </section>
+      <section class="view" id="screen-device" hidden aria-labelledby="device-title">
+        <button class="sec-btn" id="device-back">← К занятиям</button>
+        <h2 id="device-title" tabindex="-1">Где будем заниматься?</h2>
+        <p id="selected-activity"></p>
+        <fieldset id="game-options" hidden><legend>Соперник</legend><div class="choice-grid" id="level-grid"></div></fieldset>
+        <div class="choice-grid">
+          <button class="choice" id="physical"><strong>На физической доске</strong><small>Камера найдёт углы автоматически</small></button>
+          <button class="choice" id="tablet"><strong>Только на экране</strong><small>Играйте без камеры</small></button>
+        </div>
+      </section>
+      <!-- ЭКРАН 2: МГНОВЕННАЯ АВТОКАЛИБРОВКА СТОЛА (1 РАЗ НА СЕАНС) -->
+      <section class="view" id="screen-calib" hidden aria-labelledby="calib-heading">
+        <div class="section-bar">
+          <div>
+            <p class="eyebrow">Подготовка стола · Стандарт 55 мм</p>
+            <h2 id="calib-heading" tabindex="-1">Автокалибровка доски</h2>
+            <p class="section-sub" id="calib-desc">Расположите планшет над доской так, чтобы были видны четыре угловые метки. После подтверждения откроется выбранное занятие.</p>
+          </div>
+          <div class="bar-btns">
+            <button type="button" class="sec-btn" id="calib-back">← К выбору доски</button>
+          </div>
+        </div>
+
+        <div class="calib-card">
+          <div class="viewport-box" id="calib-viewport">
+            <canvas id="cv-main" width="800" height="600"></canvas>
+            <video id="vid" autoplay playsinline muted></video>
+            <div class="vp-pill warn" id="calib-pill">Подключение камеры…</div>
+          </div>
+
+          <div class="calib-footer">
+            <div class="calib-status-text" id="calib-status-line" role="status" aria-live="polite" aria-atomic="true">
+              Ожидаем изображение с камеры.
+            </div>
+            <div class="calib-actions">
+              <button type="button" class="sec-btn" id="btn-flip-cam">🔄 Сменить камеру</button>
+              <button type="button" class="sec-btn" id="retry-camera">Повторить подключение</button>
+              <button type="button" class="sec-btn" id="repeat-hint">Повторить подсказку</button>
+              <button type="button" class="sec-btn" id="text-confirm" hidden>Получить подтверждение текстом</button>
+            </div>
+          </div>
+
+          <details class="extra-calib"><summary>Где должны быть метки?</summary>
+          <p>По краям игрового поля: 0 у a8, 1 у h8, 2 у h1, 3 у a1. Если метка закрыта или бликует, слегка измените положение планшета.</p>
+          <button type="button" class="sec-btn" id="print-markers">Лист угловых меток</button></details>
+        </div>
+      </section>
+
+      <!-- ЭКРАН 3: ГЛАВНОЕ МЕНЮ АКАДЕМИИ (НЕ СБРАСЫВАЕТ КАЛИБРОВКУ!) -->
+      <section class="view" id="screen-menu" hidden aria-labelledby="menu-heading">
+        <button class="sec-btn" id="menu-profile">← Профиль и удобство</button>
+        <div class="menu-header">
+          <div>
+            
+            <h2 id="menu-heading" tabindex="-1">Чем займёмся сегодня?</h2>
+          </div>
+
+          <!-- Три настоящих трека из методических журналов Академии -->
+          <div class="audience-tabs" role="tablist" aria-label="Программы Академии">
+            <button type="button" class="aud-tab active" data-aud="school" role="tab" aria-selected="true">Учиться и играть</button>
+            <button type="button" class="aud-tab" data-aud="kids" role="tab" aria-selected="false">Детям · «Королевство»</button>
+            <button type="button" class="aud-tab" data-aud="zug" role="tab" aria-selected="false">Тренажёры · «Ход за ходом»</button>
+          </div>
+        </div>
+
+        <!-- Подфильтр для 12 тренажёров курса «Ход за ходом» -->
+        <div class="pill-group" id="zug-filter-bar" style="margin-bottom:16px;" hidden>
+          <button type="button" class="mode-pill active" data-zf="all">Все 12 тренажёров</button>
+          <button type="button" class="mode-pill" data-zf="Память и внимание">Память и внимание</button>
+          <button type="button" class="mode-pill" data-zf="Рука">Рука</button>
+          <button type="button" class="mode-pill" data-zf="Слух и речь">Слух и речь</button>
+          <button type="button" class="mode-pill" data-zf="Без глаз">Без глаз</button>
+          <button type="button" class="mode-pill" data-zf="Без рук">Без рук</button>
+          <button type="button" class="mode-pill" data-zf="Спокойствие">Спокойствие</button>
+        </div>
+
+        <!-- 7 КАНОНИЧЕСКИХ РАЗДЕЛОВ МЕТОДИКИ -->
+        <div class="catalog-grid" id="catalog-grid"></div>
+        <a class="library-link" href="https://31-220-79-153.nip.io/demo/chess-vhod-9q3t7w/doska.html">Полная программа Академии и разбор сохранённых партий →</a>
+        <small>Для семей и залов с кодом подключения Академии.</small>
+      </section>
+
+      <!-- ЭКРАН 4: ЖИВОЕ ЗАНЯТИЕ / ПАРТИЯ -->
+      <section class="view" id="screen-play" hidden aria-labelledby="play-heading">
+        <div class="play-topbar">
+          <button type="button" class="sec-btn" id="btn-back-menu">← В меню разделов</button>
+          <div class="play-meta">
+            <span class="badge-soft" id="play-category-badge">Раздел</span>
+            <span class="badge-soft ok" id="play-cam-badge">На экране</span>
+          </div>
+        </div>
+
+        <div id="academy-course" hidden></div>
+        <div id="local-activity" class="play-workspace">
+          <!-- Левая колонка: Доска и управление партией -->
+          <div class="board-column">
+            <div class="board-frame">
+              <div class="chess-grid" id="chess-grid" role="grid" aria-label="Шахматная доска 8 на 8"></div>
+            </div>
+
+            <form class="coord-bar" id="coord-form">
+              <label for="coord-input">Ход или клетка:</label>
+              <input type="text" id="coord-input" placeholder="например, e2 e4" autocomplete="off">
+              <button type="submit" class="sec-btn">Сделать ход</button>
+            </form>
+          </div>
+
+          <!-- Правая колонка: Наставник, настройки режима, 3-шаговая подсказка и мини-экран камеры -->
+          <div class="coach-column">
+            <div class="coach-card">
+              <h2 id="play-heading" tabindex="-1">Занятие</h2>
+              <p class="coach-sub" id="play-subtitle"></p>
+
+              <!-- Панель выбора параметров (например, ступень, уровень соперника или цвет фигур) -->
+              <div class="mode-options" id="play-options"></div>
+
+              <!-- Живая карточка наставника (жёлтый/золотой тон вместо красного!) -->
+              <div class="prompt-box" id="prompt-box" role="status" aria-live="polite">
+                <div class="prompt-label" id="prompt-label">Наставник</div>
+                <div class="prompt-text" id="prompt-text">Готов к началу.</div>
+              </div>
+
+              <div class="coach-actions">
+                <button type="button" class="btn-primary" id="btn-hint">💡 Подсказка (шаг 1 из 3)</button>
+                <button type="button" class="sec-btn" id="btn-read-pos">🔊 Позиция вслух</button>
+                <button type="button" class="sec-btn" id="btn-undo">↺ Отменить ход</button>
+                <button type="button" class="sec-btn" id="btn-next-item" hidden>Следующее задание →</button>
+              </div>
+            </div>
+
+            <!-- Живой контроль физической доски (с защитой от руки 4.5 сек) -->
+            <div class="cam-mini-card" id="cam-mini-card">
+              <div class="cam-mini-head">
+                <strong>Контроль физической доски</strong>
+                <span id="cam-mini-state">Слежение активно</span>
+              </div>
+              <canvas id="cv-mini" width="400" height="300"></canvas>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <dialog id="marker-sheet" aria-labelledby="marker-title"><h2 id="marker-title">Угловые метки доски</h2>
+    <p>Печатайте без масштабирования. Совместите центр каждой метки с соответствующим углом по схеме крепления вашей рамы.</p>
+    <div id="marker-grid"></div><button class="sec-btn" id="print-sheet">Распечатать</button>
+    <button class="sec-btn" id="close-sheet">Закрыть</button></dialog>
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="./vendor/aruco/cv.js"></script>
+  <script src="./vendor/aruco/aruco.js"></script>
+  <script src="./board-lock.js?v=player-28b"></script>
+  <script src="./chess.min.js"></script>
+  <script src="./academy.js?v=player-28b"></script>
+</body>
+</html>

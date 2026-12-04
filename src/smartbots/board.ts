@@ -1,7 +1,8 @@
 // Экранная доска (симулятор смарт-доски): клетки, подсветка хода, «огоньки» хода бота.
 import type { Chess, Square } from 'chess.js';
 
-const GLYPH: Record<string, string> = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
+import { pieceArt } from './pieces';
+const NAMES: Record<string, string> = { k:'король', q:'ферзь', r:'ладья', b:'слон', n:'конь', p:'пешка' };
 const FILES = 'abcdefgh';
 
 export interface BoardMarks {
@@ -15,7 +16,7 @@ export interface BoardMarks {
 
 export function renderBoard(el: HTMLElement, chess: Chess, flipped: boolean, marks: BoardMarks, onClick: (sq: string) => void) {
   el.innerHTML = '';
-  el.className = 'sb-board';
+  el.classList.add('sb-board');
   const board = chess.board();
   for (let r = 0; r < 8; r++) {
     for (let f = 0; f < 8; f++) {
@@ -24,14 +25,11 @@ export function renderBoard(el: HTMLElement, chess: Chess, flipped: boolean, mar
       const sq = `${FILES[file]}${rank}`;
       const cell = document.createElement('button');
       cell.type = 'button';
-      cell.className = `sq ${(file + rank) % 2 === 0 ? 'dark' : 'light'}`;
+      cell.className = `sq ${(file + rank) % 2 === 1 ? 'dark' : 'light'}`;
       cell.dataset.sq = sq;
       const p = board[8 - rank][file];
       if (p) {
-        const span = document.createElement('span');
-        span.className = `pc ${p.color === 'w' ? 'white' : 'black'}`;
-        span.textContent = GLYPH[p.type];
-        cell.appendChild(span);
+        cell.innerHTML = pieceArt(p.type,p.color);
       }
       if (marks.lastMove?.includes(sq)) cell.classList.add('last');
       if (marks.selected === sq) cell.classList.add('sel');
@@ -41,7 +39,7 @@ export function renderBoard(el: HTMLElement, chess: Chess, flipped: boolean, mar
       if (marks.check === sq) cell.classList.add('check');
       if (f === 0) cell.insertAdjacentHTML('beforeend', `<i class="coord rank">${rank}</i>`);
       if (r === 7) cell.insertAdjacentHTML('beforeend', `<i class="coord file">${FILES[file]}</i>`);
-      cell.setAttribute('aria-label', `${sq}${p ? ` ${p.color === 'w' ? 'белый' : 'чёрный'} ${p.type}` : ''}`);
+      cell.setAttribute('aria-label', `${sq}${p ? ` ${p.color === 'w' ? 'белые' : 'чёрные'}, ${NAMES[p.type]}` : ''}`);
       cell.addEventListener('click', () => onClick(sq));
       el.appendChild(cell);
     }

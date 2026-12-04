@@ -1,3 +1,6 @@
+import { validateFen } from 'chess.js';
+import { LEVELS } from './levels';
+import { PERSONAS } from './personas';
 // Профиль, история, сохранённая партия и задания тренера (localStorage, всё в браузере).
 import { START_RATING, type Rating } from './rating';
 import type { StyleStats } from './mirror';
@@ -152,7 +155,17 @@ export function decodeAssignment(s: string): Assignment | null {
   try {
     const b = s.replace(/-/g, '+').replace(/_/g, '/');
     const a = JSON.parse(decodeURIComponent(escape(atob(b)))) as Assignment;
-    if (!a || typeof a.id !== 'string' || typeof a.games !== 'number') return null;
+    if (!a || typeof a.id !== 'string' || !a.id || typeof a.title !== 'string' || typeof a.coach !== 'string') return null;
+    if (!['series','position'].includes(a.type) || !Number.isInteger(a.games) || a.games < 1 || a.games > 20) return null;
+    if (!Number.isFinite(a.needPoints) || a.needPoints < 0 || a.needPoints > a.games) return null;
+    if (a.level !== undefined && !LEVELS.some(l => l.id === a.level)) return null;
+    if (a.persona !== undefined && a.persona !== 'any' && !PERSONAS.some(p => p.id === a.persona)) return null;
+    if (a.relative !== undefined && !Number.isFinite(a.relative)) return null;
+    if (a.color !== undefined && !['w','b','random'].includes(a.color)) return null;
+    if (a.time !== undefined && !['none','10+5','5+3','3+2'].includes(a.time)) return null;
+    if (a.help !== undefined && typeof a.help !== 'boolean') return null;
+    if ([a.comment,a.deadline].some(v => v !== undefined && typeof v !== 'string')) return null;
+    if (a.type === 'position' && (typeof a.fen !== 'string' || !validateFen(a.fen).ok)) return null;
     return a;
   } catch {
     return null;

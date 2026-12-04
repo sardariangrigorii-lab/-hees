@@ -59,6 +59,7 @@ app.querySelector('#make')!.addEventListener('click', () => {
       return;
     }
   }
+  if (!Number.isInteger(a.games) || a.games > 20) { err.textContent = 'Укажите от 1 до 20 целых партий.'; return; }
   if (a.needPoints > a.games) {
     err.textContent = 'Очков нужно больше, чем партий.';
     return;

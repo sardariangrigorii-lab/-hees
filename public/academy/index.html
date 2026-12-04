@@ -78,6 +78,8 @@ header .brand{margin-inline-end:auto}header nav{margin-inline-start:auto}.accoun
 .access.direct-access:hover{border-color:var(--gold)}
 .access.direct-access #access-cta:after{content:' →'}
 [dir=rtl] .access.direct-access #access-cta:after{content:' ←'}
+/* Mobile: the copy sits above the photo, so a thick accent on it alone looked uneven. Keep the left edge as thin as the rest of the frame. */
+@media(max-width:620px){.access-copy{border-inline-start:0}}
 </style><script defer src="direct-ui/rehab-link.js"></script></head>
 <body><main>
 <header><span class="brand" id="brand">Шахматная академия</span><nav aria-label="Язык" id="languages">

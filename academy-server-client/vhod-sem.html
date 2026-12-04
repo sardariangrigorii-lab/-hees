@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Вход для родителей и игроков</title>
+<link rel="stylesheet" href="fonts/fonts.css">
+<style>
+:root{--paper:#F4EFE6;--ink:#1B2420;--mute:#6B746F;--acc:#A8823F;--frame:#3E2A1C}
+*{box-sizing:border-box;margin:0}
+body{background:var(--paper);color:var(--ink);font:16px/1.5 Rubik,Arial,sans-serif;padding:20px 16px 64px}
+.wrap{max-width:420px;margin:0 auto}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.logo{font:600 13px Rubik;letter-spacing:.14em;text-transform:uppercase;color:var(--acc)}
+.lang{display:flex;gap:4px}.lang button{font:500 12px Rubik;padding:4px 8px;border:1px solid #DDD5C7;border-radius:99px;background:transparent;color:var(--mute);cursor:pointer}.lang button.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.card{margin-top:28px;background:#FBF8F2;border:10px solid var(--frame);border-radius:12px;padding:24px}
+h1{font:600 32px/1.1 'EB Garamond',serif}.sub{color:var(--mute);margin-top:6px;font-size:15px}
+label{display:block;font-size:13px;font-weight:500;margin:14px 0 4px}
+input{width:100%;font:16px Rubik;padding:11px 12px;border:1px solid #CFC6B6;border-radius:8px;background:#fff}
+input:focus{outline:2px solid var(--acc);border-color:transparent}
+.btn{width:100%;margin-top:18px;font:500 16px Rubik;padding:12px;border:0;border-radius:99px;background:var(--ink);color:var(--paper);cursor:pointer}
+.msg{min-height:1.4em;margin-top:10px;color:#8A5A2B;font-size:14px}.nd{color:var(--mute);font-size:13px;margin-top:14px}
+</style></head><body><div class="wrap">
+<div class="top"><a class="logo" href="./" style="text-decoration:none" data-i="brand"></a><div class="lang" id="lang"></div></div>
+<form class="card" id="f">
+  <h1 id="h"></h1><p class="sub" id="sub"></p>
+  <label for="lg" id="ll"></label><input id="lg" name="username" autocomplete="username" required>
+  <label for="pw" id="lp"></label><input id="pw" type="password" name="password" autocomplete="current-password" required>
+  <button class="btn" type="submit" id="go"></button>
+  <p class="msg" id="msg"></p>
+  <p class="nd" id="nd"></p>
+</form>
+</div>
+<script src="sync.js?v=6"></script><script src="i18n.js?v=79"></script>
+<script>
+// Вход для родителя и игрока клуба (личный логин из карточки игрока). Проверяет сервер (api/login).
+var V={h:'Вход для родителей и игроков|Вхід для батьків і гравців|Sign in for parents and players|Anmeldung für Eltern und Spieler|כניסה להורים ולשחקנים',
+ sub:'Логин и пароль выдаёт администратор клуба.|Логін і пароль видає адміністратор клубу.|The club admin gives you a login and password.|Login und Passwort gibt der Club-Admin.|שם משתמש וסיסמה נותן מנהל המועדון.',
+ nd:'Нет входа? Попросите в клубе — пришлют в WhatsApp, Telegram или Viber.|Немає входу? Попросіть у клубі — надішлють у WhatsApp, Telegram або Viber.|No login? Ask the club — they will send it via WhatsApp, Telegram or Viber.|Kein Zugang? Im Club fragen — kommt per WhatsApp, Telegram oder Viber.|אין כניסה? בקשו במועדון — ישלחו ב-WhatsApp, Telegram או Viber.'};
+function v(k){var a=V[k].split('|'),i=['ru','uk','en','de','he'].indexOf(LANG);return a[i>=0?i:0]}
+var mk='';function say(k){mk=k;document.getElementById('msg').textContent=k?t(k):''}
+window.onLang=function(){document.title=v('h');document.getElementById('h').textContent=v('h');document.getElementById('sub').textContent=v('sub');document.getElementById('nd').textContent=v('nd');
+  document.getElementById('ll').textContent=t('login');document.getElementById('lp').textContent=t('pass');document.getElementById('go').textContent=t('enter');say(mk)};
+document.getElementById('f').onsubmit=function(e){e.preventDefault();
+  var r=api('POST','login',{l:document.getElementById('lg').value.trim(),p:document.getElementById('pw').value,k:'acc'});
+  if(r.status==0||r.status>=500){say('net_err');return}if(r.status==429){say('many_tries');return}
+  if(!r.data||!r.data.tok||(r.data.kind!='acc'&&r.data.kind!='fkid')){say(r.data&&(r.data.err=='blocked_msg'||r.data.err=='pl_blocked')?r.data.err:'wrong');return}
+  try{sessionStorage.clear();sessionStorage.setItem('chess-tok',r.data.tok);for(var k in r.data.set)sessionStorage.setItem(k,r.data.set[k])}catch(x){}
+  location.href=r.data.go||'roditel.html'};
+try{var _l=new URLSearchParams(location.search).get('l');if(_l){document.getElementById('lg').value=_l;document.getElementById('pw').focus()}}catch(e){}
+langBar(document.getElementById('lang'));applyLang();
+</script>
+</body></html>

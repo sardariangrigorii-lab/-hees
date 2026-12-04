@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Личный кабинет · Шахматная академия</title>
+<style>
+:root{color-scheme:dark;--gold:#ffcf94;--text:#fff0dc;--muted:#e3ceb5;--border:#a27f595f}*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 30% 0%,#3b2a1c,transparent 58%),#161210;color:var(--text);font:16px/1.5 system-ui,sans-serif}main{max-width:1070px;margin:auto;padding:0 clamp(16px,5vw,55px) 38px}a{color:inherit}a:focus-visible,button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}header{border-bottom:1px solid var(--border);padding:19px 0;color:var(--gold)}header a{text-decoration:none}header a:hover{text-decoration:underline}.shell{margin-top:clamp(20px,5vw,53px);border:1px solid var(--border);border-radius:17px;background:#211a15;overflow:hidden}.top{padding:clamp(19px,4vw,36px)}h1,h2,p{margin:0}h1{font:normal clamp(2.15rem,6vw,4rem)/1.04 Georgia,serif}h2{font:normal clamp(1.65rem,3.8vw,2.4rem)/1.1 Georgia,serif}.top p,.body p{margin-top:8px;color:var(--muted)}.tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;padding:7px;background:#18130f;border-block:1px solid var(--border)}.tabs button{color:var(--text);background:transparent;border:1px solid transparent;border-radius:8px;min-height:49px;padding:8px;font:650 clamp(.87rem,2.6vw,1.02rem)/1.2 system-ui;cursor:pointer}.tabs button[aria-selected=true]{background:#ebc48f;color:#291e15}.panels{padding:clamp(19px,4vw,36px)}.panel:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.82fr);gap:clamp(16px,3vw,34px);align-items:center}.art{width:100%;height:230px;object-fit:cover;border-radius:10px}.body ul{padding-inline-start:20px;margin-block:14px;color:var(--muted)}.body li{margin-block:4px}.cta{display:inline-block;border-radius:6px;padding:10px 14px;background:#ebc48f;color:#291e15;text-decoration:none;font-weight:700}.cta:hover{background:#ffd9a1}.body .note{font-size:.84rem;margin-top:11px}@media(max-width:650px){.panel:not([hidden]){grid-template-columns:minmax(0,1fr)}.art{height:150px}}[hidden]{display:none!important}
+</style><script defer src="account.js"></script></head>
+<body><main><header><a id="back-home" href="../?start=10">← Шахматная академия</a></header><section class="shell">
+<div class="top"><h1 id="account-title">Личный кабинет</h1><p id="account-subtitle">Выберите, как вы пользуетесь Академией.</p></div>
+<div class="tabs" role="tablist" aria-labelledby="account-title">
+<button type="button" id="tab-player" role="tab" aria-selected="true" aria-controls="panel-player">Мой кабинет</button>
+<button type="button" id="tab-support" role="tab" aria-selected="false" aria-controls="panel-support" tabindex="-1">Кабинет сопровождения</button></div>
+<div class="panels">
+<section class="panel" id="panel-player" role="tabpanel" aria-labelledby="tab-player"><div class="body">
+<h2 id="player-title">Я занимаюсь шахматами</h2><p id="player-copy">Вход для игрока Академии.</p>
+<ul><li id="player-li1">Продолжать обучение и тренировки</li><li id="player-li2">Открывать свои партии</li></ul>
+<a class="cta" id="player-enter" href="https://31-220-79-153.nip.io/demo/chess-vhod-9q3t7w/vhod-sem.html">Войти в мой кабинет →</a>
+<p class="note" id="player-note">Для входа нужен логин, выданный клубом.</p></div>
+<img class="art" src="../start-assets/learn.webp" alt="" width="760" height="500"></section>
+<section class="panel" id="panel-support" role="tabpanel" aria-labelledby="tab-support" hidden><div class="body">
+<h2 id="support-title">Я помогаю игроку заниматься</h2><p id="support-copy">Для родителей, близких и специалистов.</p>
+<ul><li id="support-li1">Просматривать занятия и прогресс игрока</li><li id="support-li2">Помогать с настройками занятий</li></ul>
+<a class="cta" id="support-enter" href="https://31-220-79-153.nip.io/demo/chess-vhod-9q3t7w/vhod-sem.html">Войти в кабинет сопровождения →</a>
+<p class="note" id="support-note">Доступ зависит от роли, которую назначил клуб.</p></div>
+<img class="art" src="../methods/attention-art/program-8.webp" alt="" width="1080" height="540"></section>
+</div></section></main></body></html>

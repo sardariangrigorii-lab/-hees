@@ -1,0 +1,19 @@
+{
+  "name": "Умные Шахматы",
+  "short_name": "Шахматы",
+  "description": "Выбор профиля игрока и калибровка шахматной доски",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0b1411",
+  "theme_color": "#0b1411",
+  "lang": "ru",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

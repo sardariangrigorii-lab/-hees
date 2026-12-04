@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Шахматная академия</title>
+<style>
+:root{color-scheme:dark;--ink:#f7ecdb;--dim:#cfbda5;--gold:#e5b97e;scrollbar-color:#735536 #14110f}*{box-sizing:border-box}body{min-height:100vh;margin:0;color:var(--ink);font:16px/1.5 system-ui,sans-serif;background:radial-gradient(ellipse at 50% 0%,#3b2a1e 0%,transparent 55%),repeating-conic-gradient(#ffffff03 0 25%,transparent 0 50%) 0 0/100px 100px,#151210}main{max-width:1160px;margin:auto;padding:28px clamp(18px,4vw,48px) 55px}header{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;border-bottom:1px solid #b98b5347;padding-bottom:19px}.brand{font-family:Georgia,serif;color:var(--gold);font-size:1.21rem}nav{display:flex;flex-wrap:wrap;gap:6px;align-items:center}button{font:inherit;font-size:.81rem;border:1px solid transparent;color:var(--dim);background:transparent;padding:5px 8px;border-radius:4px;cursor:pointer}button[aria-pressed=true]{border-color:#b98954;color:var(--ink);background:#8c60242e}h1,h2,p{margin:0}h1{font:normal clamp(2.4rem,5.5vw,4.7rem)/1.07 Georgia,serif;text-wrap:balance;text-align:center;margin:32px 0 25px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.card{--art:none;position:relative;display:flex;align-items:end;isolation:isolate;overflow:hidden;min-height:254px;border:1px solid #ad8b6280;border-radius:14px;text-decoration:none;color:inherit;background:#211b16;padding:clamp(18px,3vw,30px);box-shadow:0 12px 24px #0005}.card:before,.card:after{content:'';position:absolute;inset:0;z-index:-1}.card:before{background:var(--art) center top/cover;transition:transform .35s ease}.card:after{background:linear-gradient(0deg,#100d0bfa 3%,#100d0be8 23%,#100d0b45 65%,transparent)}.card:hover{border-color:var(--gold)}.card:hover:before{transform:scale(1.045)}:focus-visible{outline:2px solid #fbd19d;outline-offset:3px}h2{font:normal clamp(1.7rem,3vw,2.4rem)/1.13 Georgia,serif}p{color:#f0dfc9;margin-top:8px;font-size:.95rem;max-width:37ch}.cta{display:block;color:#ffcd90;margin-top:10px;font-weight:650;font-size:.9rem}.cta:after{content:' →';padding-inline-start:5px}[dir=rtl] .cta:after{content:' ←'}@media(max-width:620px){main{padding-top:17px}.grid{grid-template-columns:1fr;gap:13px}.card{min-height:228px}h1{margin:25px 0 21px}.brand{width:100%}}@media(prefers-reduced-motion:reduce){.card:before{transition:none}}
+</style>
+<script defer src="start-assets/academy.js"></script>
+<style>
+.access{margin:24px 0 0;border:1px solid #ad8b6280;border-radius:12px;padding:16px 21px;background:#282018}.access.direct-access{cursor:pointer;color:#ffcd90;font:1.35rem Georgia,serif}.access p{max-width:70ch}.access-options{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.access-options button{border:1px solid #9a7956;color:#f7ecdb;font-size:.95rem}.access-options button[aria-pressed=true]{background:#684322}.access a{color:#ffcd90}.access-status{color:#ffcd90}.access-status:empty{display:none}
+</style><style>
+h1{margin-block:36px 26px}.access{margin:0 0 24px;padding:0;overflow:hidden;border-color:#ac8760;background:#211a15;box-shadow:0 12px 28px #0005}.access.direct-access{display:grid;grid-template-columns:1.28fr 1fr;min-height:188px;list-style:none;color:var(--ink)}.access.direct-access::-webkit-details-marker{display:none}.access.direct-access:focus-visible{outline-offset:-4px}.access-copy{display:grid;align-content:center;gap:8px;padding:clamp(20px,3vw,34px);font:1rem/1.45 system-ui;color:#e9d8c0}.access-copy strong{font:normal clamp(1.65rem,3.8vw,2.65rem)/1.12 Georgia,serif;color:#fff0d9}.access-art{background:#161310 url(methods/attention-art/program-8.webp) center 40%/cover}.access #access-cta{font-size:.92rem;color:#ffd299;font-weight:650;margin-top:3px}.access #access-cta:after{content:' ↓'}.access[open] #access-cta:after{content:' ↑'}.access>p,.access-options{margin-inline:clamp(20px,3vw,34px)}.access>p:last-child{padding-bottom:20px}.access[open] summary{border-bottom:1px solid #ac876060}.access-status{margin:0 0 14px}.access-status:empty{display:none}@media(max-width:620px){.access.direct-access{grid-template-columns:1fr;min-height:0}.access-art{height:132px}.access-copy{padding:18px}}
+</style><style>
+.access{margin-top:24px;border-color:#ad8050;background:#211810}
+.access.direct-access{grid-template-columns:1.13fr 1fr;min-height:220px}
+.access-copy{gap:12px;padding:clamp(22px,3.8vw,42px);background:radial-gradient(ellipse at top left,#412b1c,#231a14 75%)}
+.access-copy #access-teaser{max-width:38ch;color:#efdec8}
+.access #access-cta{justify-self:start;display:inline-block;background:#efc78e;color:#292016;border-radius:6px;padding:9px 13px;font-weight:700}
+.access.direct-access:hover #access-cta{background:#ffdfb1}
+.access-art{background-position:center 42%;border-inline-start:1px solid #ad805066}
+@media(max-width:620px){.access.direct-access{grid-template-columns:1fr;min-height:0}.access-art{height:135px;border-inline-start:0;border-top:1px solid #ad805066}}
+</style><style>
+/* Stable dimensions at each viewport, independent of the selected language. */
+header{min-block-size:64px}
+.access{background:#241b15;border:1px solid #8b6746;border-radius:17px;margin-block:24px 20px}
+.access.direct-access{min-height:0;block-size:244px;grid-template-columns:52% 48%}
+.access-copy{min-width:0;gap:10px;padding:24px clamp(20px,3vw,38px);background:#241b15;border-inline-start:4px solid #d5a96f;grid-template-rows:66px 54px 42px;align-content:center}
+.access-copy strong{font:normal clamp(1.65rem,3.55vw,2.7rem)/1.04 Georgia,serif;align-self:end}
+.access-copy #access-teaser{line-height:1.35;align-self:center;max-width:37ch}
+.access #access-cta{display:inline-flex;align-items:center;gap:7px;align-self:center;padding:8px 12px;border-radius:6px;max-width:100%;font-size:.87rem;line-height:1.2}
+.access-art{background-position:center 40%;border:0;border-inline-start:1px solid #8b674655}
+.grid{grid-auto-rows:264px}.card{min-height:0;height:100%}.card>div{width:100%;display:grid;grid-template-rows:70px 49px 26px;align-items:end}.card h2{line-height:1.03;font-size:clamp(1.6rem,3.15vw,2.4rem)}.card p{align-self:start;margin:5px 0 0;line-height:1.35}.card .cta{margin:0}
+.access[open] .access-options button{min-block-size:44px}
+@media(max-width:620px){
+ header{min-block-size:100px}
+ .access.direct-access{block-size:365px;grid-template-columns:1fr;grid-template-rows:220px 145px}
+ .access-copy{grid-template-rows:56px 48px 40px;padding:17px 19px}
+ .access-art{height:100%;border:0;border-top:1px solid #8b674655}
+ .grid{grid-auto-rows:226px}
+ .card>div{grid-template-rows:58px 49px 24px}
+}
+@media(max-width:360px){.access-copy #access-teaser,.card p{font-size:.87rem}.access-copy strong{font-size:1.55rem}.card h2{font-size:1.54rem}}
+</style><style>
+@media(min-width:950px){
+main{max-width:1390px;padding-top:12px;padding-bottom:18px}
+header{min-block-size:48px;padding-bottom:10px}
+.access{margin-block:14px 14px}
+.access.direct-access{block-size:clamp(150px,27svh,200px);grid-template-columns:55% 45%}
+.access-copy{grid-template-rows:auto auto auto;gap:6px;padding:12px clamp(17px,3vw,34px)}
+.access-copy strong{font-size:clamp(1.65rem,3vw,2.4rem)}
+.access-copy #access-teaser{max-width:60ch;font-size:.92rem}
+.access #access-cta{padding:7px 10px}
+.grid{grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:clamp(216px,37svh,310px);gap:12px}
+.card{padding:14px}.card:before{background-position:center 25%}.card:after{background:linear-gradient(0deg,#100d0bfa 3%,#100d0be8 27%,#100d0b60 65%,transparent)}
+.card>div{grid-template-rows:49px 49px 23px}.card h2{font-size:clamp(1.34rem,2.35vw,1.95rem)}.card p{font-size:.86rem}
+}
+</style><style>
+@media(min-width:950px){
+main{min-block-size:100svh;display:flex;flex-direction:column}
+main:has(.access:not([open])) .grid{flex:1;grid-auto-rows:minmax(216px,1fr)}
+main:has(.access:not([open])) .card:before{background-position:center 37%}
+main:has(.access:not([open])) .card>div{grid-template-rows:auto 49px 23px}
+}
+</style><style>
+.smart-intro{margin-block:15px 16px}.smart-intro h1{margin:0;text-align:start;font-size:clamp(1.7rem,3.8vw,3rem);line-height:1.04}.smart-intro p{max-width:90ch;margin-top:8px;color:#eddbc4;line-height:1.4}.access{margin-block:14px 0}
+@media(min-width:950px){
+.smart-intro{margin-block:11px 13px}.smart-intro h1{font-size:clamp(1.65rem,3.25vw,2.7rem)}.smart-intro p{margin-top:5px;font-size:.92rem;max-width:105ch}
+main:has(.access:not([open])) .grid{flex:1;grid-auto-rows:minmax(173px,1fr)}
+.access.direct-access{block-size:clamp(112px,20svh,155px)}.access-copy{padding-block:8px;gap:4px}.access-copy strong{font-size:clamp(1.23rem,2.4vw,1.9rem)}.access-copy #access-teaser{font-size:.84rem}.access #access-cta{padding:5px 9px;font-size:.8rem}
+.card>div,main:has(.access:not([open])) .card>div{grid-template-rows:auto minmax(32px,auto) 22px;gap:4px}.card{padding:13px}.card h2{font-size:clamp(1.25rem,2.15vw,1.8rem)}.card p{margin:0}
+}
+</style><script defer src="main-ui-smart/smart.js"></script><style>
+header .brand{margin-inline-end:auto}header nav{margin-inline-start:auto}.account-entry{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:5px 10px;border:1px solid #b98b5375;border-radius:7px;color:#ffe0b5;text-decoration:none;font-size:.84rem;font-weight:650}.account-entry:hover{background:#402b1e;border-color:#e5b97e}.profile-icon{position:relative;display:inline-block;width:19px;height:20px;flex:none}.profile-icon:before,.profile-icon:after{content:'';position:absolute;border:1.55px solid currentColor}.profile-icon:before{width:7px;height:7px;top:0;left:5px;border-radius:50%}.profile-icon:after{width:16px;height:8px;left:1px;bottom:0;border-radius:10px 10px 3px 3px}
+</style><script defer src="account/account-label.js"></script><style>
+.access.direct-access{color:inherit;text-decoration:none}
+.access.direct-access:hover{border-color:var(--gold)}
+.access.direct-access #access-cta:after{content:' →'}
+[dir=rtl] .access.direct-access #access-cta:after{content:' ←'}
+</style><script defer src="direct-ui/rehab-link.js"></script></head>
+<body><main>
+<header><span class="brand" id="brand">Шахматная академия</span><nav aria-label="Язык" id="languages">
+<button type="button" lang="de" data-lang="de">Deutsch</button><button type="button" lang="en" data-lang="en">English</button><button type="button" lang="ru" data-lang="ru" aria-pressed="true">Русский</button><button type="button" lang="uk" data-lang="uk">Українська</button><button type="button" lang="he" dir="rtl" data-lang="he">עברית</button>
+</nav><a class="account-entry" href="account/" id="account-entry"><span class="profile-icon" aria-hidden="true"></span><span id="account-label">Личный кабинет</span></a></header>
+<h1 id="heading" hidden>Шахматная академия</h1><section class="smart-intro" aria-labelledby="smart-title"><h1 id="smart-title">Смарт-шахматы с искусственным интеллектом</h1><p id="smart-copy">От первых ходов до мастерской игры. Осваивайте шахматы шаг за шагом, закрепляйте изученное в упражнениях и партиях. ИИ поможет разобрать ошибки и понять, над чем работать дальше.</p></section><section class="grid" aria-label="Занятия">
+<a class="card" style="--art:url(start-assets/learn.webp)" data-mode="learn" href="https://31-220-79-153.nip.io/demo/chess-vhod-9q3t7w/doska.html"><div><h2>Обучение</h2><p>Освой правила и развивай игру урок за уроком.</p><span class="cta">Открыть уроки</span></div></a>
+<a class="card" style="--art:url(start-assets/bot.webp)" data-mode="bot" href="player-20261128-063/"><div><h2>Играть с ботом</h2><p>Выбери уровень соперника и сыграй партию.</p><span class="cta">Играть</span></div></a>
+<a class="card" style="--art:url(start-assets/practice.webp)" data-mode="practice" href="training/"><div><h2>Тренажёр</h2><p>Решай задачи и отрабатывай тактику, дебюты и эндшпиль.</p><span class="cta">Выбрать упражнение</span></div></a>
+<a class="card" style="--art:url(start-assets/games.webp)" data-mode="games" href="https://31-220-79-153.nip.io/demo/chess-vhod-9q3t7w/doska.html#mygames"><div><h2>Партии и разбор</h2><p>Разбери свои партии или попробуй найти ход чемпиона.</p><span class="cta">Открыть партии</span></div></a>
+</section>
+<a class="access direct-access" href="methods/"><span class="access-copy"><strong id="access-title">Реабилитационные шахматы</strong><span id="access-teaser">Выберите управление взглядом, подсказки голосом или адаптированные упражнения.</span><span id="access-cta">Открыть направления</span></span><span class="access-art" aria-hidden="true"></span></a>
+</main></body></html>

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#17352a"/>
+      <stop offset="100%" stop-color="#0b1411"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f7dfa5"/>
+      <stop offset="100%" stop-color="#cfa24f"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect x="24" y="24" width="464" height="464" rx="92" fill="none" stroke="url(#gold)" stroke-width="8" stroke-opacity="0.45"/>
+  <text x="256" y="330" text-anchor="middle" font-size="250" fill="url(#gold)" font-family="Apple Symbols, Segoe UI Symbol, sans-serif">♞</text>
+  <circle cx="388" cy="124" r="22" fill="#34d399"/>
+</svg>

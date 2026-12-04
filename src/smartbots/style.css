@@ -22,7 +22,7 @@ h3 { margin: 12px 0 6px; font-size: 1rem; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 button, .btn { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; text-decoration: none; display: inline-block; }
 button:disabled { opacity: .45; cursor: default; }
-button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+button.primary, .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 button.danger { color: var(--danger); }
 .danger-text { color: var(--danger); }
 button.link { border: 0; background: none; color: var(--accent); padding: 0 4px; }
@@ -271,3 +271,5 @@ dialog.sheet::backdrop { background:#000a; }
   .game > .side:first-child .bubble { margin-top:4px; font-size:.9rem; }
   .game .status { font-size:1rem; padding:8px 12px; }
 }
+.gate-actions { display:flex; flex-wrap:wrap; gap:10px; }
+.gate-actions .btn { min-height:44px; display:inline-flex; align-items:center; }

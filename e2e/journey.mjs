@@ -173,7 +173,8 @@ async function makeMove(label) {
   await page.waitForTimeout(1300);
   await shot('12-confirm');
   const h0 = (await st()).h;
-  const p3 = await followSel('#tile-confirm');
+  // «Подтвердить» — осторожная команда (взгляд у самой кнопки, удержание дольше); на медленной машине CI без GPU кадров меньше
+  const p3 = await followSel('#tile-confirm', 30000);
   check(p3 === 'confirm', `${label}: подтверждение (${p3})`);
   let ghost = false;
   const t0 = Date.now();

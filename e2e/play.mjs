@@ -622,7 +622,8 @@ async function arm(page, off = { x: 0, y: 0 }) {
   const res = await page.evaluate(() => window.__session.followTrial);
   const ids = Object.keys(res ?? {});
   check(ids.length === 8 && ids.every((k) => res[k].own > 0.8), 'каждая цель узнаётся: ' + ids.map((k) => `${k} ${res[k].own.toFixed(2)}/${res[k].other.toFixed(2)}`).join(', '));
-  check(/Чем играете|как в прошлый раз/.test(await page.locator('.summary').innerText()), 'после настройки — выбор цвета');
+  const colors = page.locator('.halves .half');
+  check(await colors.count()===2 && /белыми/i.test(await colors.nth(0).innerText()) && /чёрными/i.test(await colors.nth(1).innerText()), 'после настройки доступны обе стороны');
   await page.screenshot({ path: out + 'choose-color.png' });
   // «Чёрными» — следить за светом по рамке правой половины
   await page.waitForTimeout(2100);

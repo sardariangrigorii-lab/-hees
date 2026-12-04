@@ -67,3 +67,24 @@ export const HEAD_RANGE_MIN = 0.09;
 export function headCanMove(range: number): boolean {
   return range >= HEAD_RANGE_MIN;
 }
+
+/** Geometry shared by direct board selection and its accuracy test. The square size
+ * always divides evenly into eight cells so drawing and hit-testing use the same origin. */
+export function directGeometry(vw: number, vh: number) {
+  const pad = Math.min(vw, vh) < 500 ? 12 : 16;
+  const gap = Math.min(vw, vh) < 500 ? 12 : 24;
+  const square = (limit: number) => Math.max(8, Math.floor(limit / 8) * 8);
+  if (vh >= vw) {
+    // Keep room for promotion/confirmation and a status line even on short phones.
+    const S = square(Math.min(vw - 2 * pad, (vh - 2 * pad - gap) * 0.53));
+    const panelY = pad + S + gap;
+    return { S, cell: S / 8, boardX: Math.round((vw - S) / 2), boardY: pad,
+      panelX: pad, panelY, panelW: vw - 2 * pad, panelH: vh - panelY - pad, vh };
+  }
+  const panelW = Math.round(Math.min(440, Math.max(Math.min(208, vw * 0.35), vw * 0.30)));
+  const S = square(Math.min(vh - 2 * pad, vw - panelW - gap - 2 * pad));
+  const boardX = Math.round((vw - S - gap - panelW) / 2);
+  const boardY = Math.round((vh - S) / 2);
+  return { S, cell: S / 8, boardX, boardY, panelX: boardX + S + gap,
+    panelY: boardY, panelW, panelH: S, vh };
+}

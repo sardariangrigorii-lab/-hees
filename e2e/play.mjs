@@ -22,7 +22,7 @@ const base = `http://localhost:${server.address().port}/`;
 const out = new URL('./out/', import.meta.url).pathname;
 await mkdir(out, { recursive: true });
 
-const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
+const browser = await chromium.launch({ channel:process.env.PLAYWRIGHT_CHANNEL || undefined, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
 let failed = 0;
 const check = (ok, msg) => {
   console.log(`${ok ? '✓' : '✗'} ${msg}`);
@@ -283,7 +283,7 @@ async function arm(page, off = { x: 0, y: 0 }) {
 
 // 2ж. Камера запрещена: понятное сообщение и рабочая кнопка «Повторить»
 {
-  const b2 = await chromium.launch();
+  const b2 = await chromium.launch({channel:process.env.PLAYWRIGHT_CHANNEL || undefined});
   const ctx = await b2.newContext({ permissions: [] });
   const page = await ctx.newPage();
   await page.addInitScript(() => {

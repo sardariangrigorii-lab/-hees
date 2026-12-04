@@ -32,6 +32,11 @@ for p in root.rglob('*'):
   if u.hostname!='example.invalid':
    assert u.scheme=='https' and u.hostname=='31-220-79-153.nip.io' and u.path in ('/demo/chess-vhod-9q3t7w/doska.html','/demo/chess-vhod-9q3t7w/vhod-sem.html'),(p,raw)
    external.add(url);continue
+  # The Academy also links to Vite entries which sit beside its static directory.
+  entries={'/repository/index.html':'index.html','/repository/smart-bots/':'smart-bots/index.html'}
+  if u.path in entries:
+   assert (root.parents[1]/entries[u.path]).is_file(),(p,raw)
+   n+=1;continue
   assert url.startswith(prefix),(p,raw)
   target=root/unquote(u.path[len('/repository/academy/'):])
   if target.is_dir():target=target/'index.html'

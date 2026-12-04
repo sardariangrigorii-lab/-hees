@@ -1,4 +1,5 @@
-import {parseSq, sqName, SYMBOLS} from './chess.js';
+import {parseSq, sqName} from './chess.js';
+import {pieceArt} from './piece-art.js';
 
 // A wide gaze estimate can represent several legal squares. Keep those squares in
 // reading order so a little movement cannot reorder the clarification buttons.
@@ -59,7 +60,7 @@ function renderZoom(grid,zoom) {
       const piece=document.createElement('span');
       piece.className='zoom-piece'+(value===value.toUpperCase()?' white':'');
       piece.setAttribute('aria-hidden','true');
-      piece.textContent=SYMBOLS[value.toLowerCase()]+'\uFE0E';
+      piece.innerHTML=pieceArt(value.toLowerCase(),value===value.toUpperCase()?'w':'b');
       tile.append(piece);
     }
     grid.append(tile);

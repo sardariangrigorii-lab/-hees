@@ -1,18 +1,21 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#fcfbf8"><title>Шахматы взглядом · WebEyeTrack</title><link rel="icon" href="data:,"><link rel="stylesheet" href="webeyetrack-0dc9140a16dc/style.css?v=light2"><link rel="stylesheet" href="webeyetrack-0dc9140a16dc/board.css?v=light2"></head>
+<meta name="theme-color" content="#191510"><title>Шахматы взглядом · Шахматная академия</title><link rel="icon" href="data:,"><link rel="stylesheet" href="webeyetrack-0dc9140a16dc/style.css?v=light2"><link rel="stylesheet" href="webeyetrack-0dc9140a16dc/board.css?v=light2"><link rel="stylesheet" href="webeyetrack-0dc9140a16dc/room.css?v=room1"></head>
 <body><span id="gaze-cursor" aria-hidden="true" hidden></span><main>
-<header><h1>Шахматы взглядом <small>WebEyeTrack</small></h1><div class="controls"><button id="start">Начать калибровку</button><button id="pause" type="button" aria-pressed="false" hidden>Пауза выбора</button><button id="stop" hidden>Выключить камеру</button><button id="new-game" type="button" hidden>Новая партия</button><button id="claim" type="button" hidden>Заявить ничью</button></div></header>
+<nav class="room-nav" aria-label="Разделы академии"><a class="brand" href="../index.html"><svg viewBox="0 0 30 30" aria-hidden="true" focusable="false"><path d="m3 8 6 5 6-9 6 9 6-5-3 13H6Z"/><path d="M7 25h16M8 18h14"/></svg>Шахматная академия</a><a href="../../index.html">Режим с огоньками <span aria-hidden="true">↗</span></a></nav>
+<header><div class="room-title"><span class="overline">Управление взглядом</span><h1>Шахматы взглядом</h1></div><div class="controls"><button id="start">Начать калибровку</button><button id="pause" type="button" aria-pressed="false" hidden>Пауза выбора</button><button id="stop" hidden>Выключить камеру</button><button id="new-game" type="button" hidden>Новая партия</button><button id="claim" type="button" hidden>Заявить ничью</button></div></header>
 <div class="layout">
-<section class="position" aria-label="Шахматная доска"><div class="boardbox"><div id="board" role="grid" aria-rowcount="8" aria-colcount="8" aria-label="Начальная позиция. Ход белых"></div><svg id="arrow-layer" viewBox="0 0 800 800" aria-hidden="true"></svg><div class="ranks" aria-hidden="true"></div><div class="files" aria-hidden="true"></div></div></section>
-<section class="panel" aria-labelledby="choices"><h2 id="choices">Выберите фигуру</h2>
+<section class="position" aria-label="Шахматная доска"><div class="board-meta"><span><i class="stone dark" aria-hidden="true"></i>Соперник</span><span class="board-badge">Чёрные</span></div><div class="boardbox"><div id="board" role="grid" aria-rowcount="8" aria-colcount="8" aria-label="Начальная позиция. Ход белых"></div><svg id="arrow-layer" viewBox="0 0 800 800" aria-hidden="true"></svg><div class="ranks" aria-hidden="true"></div><div class="files" aria-hidden="true"></div></div><div class="board-meta own"><span><i class="stone" aria-hidden="true"></i>Вы</span><span class="board-badge">Белые</span></div></section>
+<section class="panel" aria-labelledby="choices"><div class="panel-meta"><span class="overline">Партия</span><span id="turn-label">Ход 1</span></div><h2 id="choices">Выберите фигуру</h2>
 <div id="horizontal-controls" hidden><span>← Дальше</span><output aria-label="Текущая карточка"></output><span>Выбрать →</span></div><div id="signal" aria-live="off" hidden></div><button id="surface-toggle" type="button" hidden><span>Меню</span><i class="progress" aria-hidden="true"></i></button>
 <button id="dwell-speed" type="button" hidden title="Изменить время удержания взгляда">Удержание: 0,65 с</button>
-<div id="practice-area" hidden><button id="practice" class="target" type="button" hidden><strong>Пробный выбор</strong><span class="progress"></span></button></div><div id="targets" aria-label="Меню выбора хода"></div><p id="status" role="status" aria-live="polite">Для игры взглядом нужен доступ к камере. После настройки удержите взгляд на белой фигуре.</p></section></div>
+<div id="practice-area" hidden><button id="practice" class="target" type="button" hidden><strong>Пробный выбор</strong><span class="progress"></span></button></div><div id="targets" aria-label="Меню выбора хода"></div><p id="status" role="status" aria-live="polite">Вы играете белыми. Выберите фигуру на доске или карточке, затем поле назначения и подтвердите ход.</p>
+<ol class="move-steps" aria-label="Шаги выбора хода"><li>Фигура</li><li>Поле</li><li>Подтверждение</li></ol><p id="recent-moves" hidden></p>
+<details class="quick-guide"><summary>Как управлять партией</summary><div><p><strong>Взглядом.</strong> Включите камеру и пройдите настройку. После пробного выбора задерживайте взгляд на фигуре и на поле хода.</p><p><strong>Без камеры.</strong> Нажмите фигуру и поле на доске или выберите карточки. С клавиатуры перемещайтесь по доске стрелками и выбирайте клавишей Enter.</p><p>Пауза останавливает выбор взглядом. Выключение камеры сохраняет позицию в этом браузере, если разрешено локальное хранение.</p></div></details></section></div>
 <p id="save-warning" role="status" hidden>Браузер блокирует сохранение партии. Оставьте эту вкладку открытой для продолжения игры.</p>
 <div id="camInfo" hidden><video id="camera" muted playsinline autoplay aria-label="Изображение с фронтальной камеры"></video><span>Камера обрабатывает изображение на этом устройстве.<br><output id="metrics" aria-live="off"></output></span></div>
 </main><section id="calibration" aria-label="Настройка взгляда" hidden>
-<div id="cal-instructions"><h2 id="cal-title">Настройка взгляда</h2><p id="cal-message" role="status" aria-live="polite"></p></div>
+<div id="cal-instructions"><span class="overline">Настройка камеры</span><h2 id="cal-title">Настройка взгляда</h2><p id="cal-message" role="status" aria-live="polite"></p></div>
 <video id="cal-camera" autoplay muted playsinline hidden aria-label="Положение лица в кадре"></video>
 <div id="cal-board-preview"></div>
 <div id="cal-point" hidden aria-hidden="true"><span></span></div>
@@ -23,7 +26,7 @@
 <button id="use-buttons" type="button">Играть без камеры</button></div>
 </section><dialog id="board-report" aria-labelledby="board-report-title">
 <h2 id="board-report-title">Куда камера определяет взгляд</h2><p></p>
-<table><thead><tr><th>Цель</th><th>Проверка</th><th>Камера определила</th><th>В цель</th><th>Кадры с координатами</th></tr></thead><tbody></tbody></table>
+<div class="report-scroll" tabindex="0" role="region" aria-label="Таблица проверки точности"><table><thead><tr><th>Цель</th><th>Проверка</th><th>Камера определила</th><th>В цель</th><th>Кадры с координатами</th></tr></thead><tbody></tbody></table></div>
 <p>Сделайте снимок этой таблицы, чтобы передать результаты.</p>
 <form method="dialog"><button>Закрыть</button></form>
-</dialog><script type="module" src="webeyetrack-0dc9140a16dc/app.js?v=light2"></script></body></html>
+</dialog><script type="module" src="webeyetrack-0dc9140a16dc/app.js?v=room1"></script></body></html>

@@ -1,11 +1,12 @@
 import {boardCandidates, zoomSquares, BoardActions} from './board-input.js';
+import {pieceArt} from './piece-art.js';
 import {openVision} from './vision.js';
 import {ScreenCalibration} from './screen-calibration.js';
 import {HorizontalCalibration} from './horizontal-gaze.js';
 import {readGame, saveGame, notation} from './saved-game.js';
 import {GazeHold,MAX_SAMPLE_GAP_MS,ObservationClock} from './gaze-hold.js';
 import {
-  FILES,SYMBOLS,NAMES,sqName,parseSq,
+  FILES,NAMES,sqName,parseSq,
   createGame,applyMove,gameStatus,drawClaim,formatMove,
   groupMovesByPiece,pickBotMove,findKing,inCheck
 } from './chess.js';
@@ -232,6 +233,13 @@ function setSlot(i,cfg){
     return;
   }
   strong.textContent=cfg.title;
+  if(cfg.group){
+    const type=cfg.group.piece.toLowerCase();
+    const glyph=document.createElement('span');
+    glyph.className='choice-piece';glyph.setAttribute('aria-hidden','true');
+    glyph.innerHTML=pieceArt(type,cfg.group.piece===type?'b':'w');
+    strong.prepend(glyph);
+  }
   small.textContent=cfg.sub||'';
   el.setAttribute('aria-disabled',String(Boolean(cfg.disabled)));
   if(cfg.pressed)el.setAttribute('aria-pressed','true');
@@ -356,7 +364,7 @@ function renderBoard(){
       if(!piece)continue;
       const el=document.createElement('span');el.setAttribute('aria-hidden','true');
       el.className='piece'+(piece===piece.toUpperCase()?' white':'');
-      el.textContent=SYMBOLS[piece.toLowerCase()]+'\uFE0E';
+      el.innerHTML=pieceArt(piece.toLowerCase(),piece===piece.toUpperCase()?'w':'b');
       tile.append(el);
     }
   }
@@ -364,13 +372,26 @@ function renderBoard(){
   byId('board').setAttribute('aria-label',game.lastMove
     ?'Последний ход '+formatMove(game.lastMove)+'. '+(game.turn==='w'?'Ход белых':'Ход чёрных')
     :'Начальная позиция. Ход белых');
+  byId('turn-label').textContent='Ход '+game.fullmove;
+}
+function animatePlayedMove(move){
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches || document.hidden || !byId('calibration').hidden)return;
+  const glide=(from,to)=>{
+    const a=boardElements.get(from),b=boardElements.get(to),piece=b?.querySelector('.piece');
+    if(!a || !piece?.animate)return;
+    const ar=a.getBoundingClientRect(),br=b.getBoundingClientRect();
+    piece.animate([{transform:'translate('+(ar.left-br.left)+'px,'+(ar.top-br.top)+'px)'},{transform:'translate(0,0)'}],{duration:195,easing:'cubic-bezier(.22,.74,.28,1)'});
+  };
+  glide(move.from,move.to);
+  if(move.castle){const rank=move.to[1];glide((move.castle==='K'?'h':'a')+rank,(move.castle==='K'?'f':'d')+rank);}
+
 }
 
 function renderPanel(){
   horizontalIndex=0;
   if(phase==='piece'){
     heading.textContent=mode==='live'?(surface==='menu'?'Выберите фигуру взглядом на доске или карточке':'Посмотрите на белую фигуру'):
-      mode==='manual'?'Управление взглядом выключено':'Подключаем камеру';
+      mode==='manual'?'Выберите белую фигуру':'Подключаем камеру';
     const groups=pieceGroups();
     const usePages=groups.length>5;
     const perPage=usePages?4:5;
@@ -382,9 +403,8 @@ function renderPanel(){
       if(!g){setSlot(i,null);continue;}
       const dests=dedupeDestMoves(g.moves);
       const hasCap=dests.some(m=>m.captured);
-      const sym=SYMBOLS[g.piece.toLowerCase()]+'\uFE0E ';
       setSlot(i,{
-        title:sym+NAMES[g.piece.toLowerCase()]+' '+g.from,
+        title:NAMES[g.piece.toLowerCase()]+' '+g.from,
         sub:(hasCap?'Взятие · ':'')+dests.length+(dests.length===1?' ход':dests.length<5?' хода':' ходов'),
         group:g, dwellMs:550,
         run:()=>{
@@ -448,6 +468,23 @@ function renderPanel(){
     });
     for(let i=1;i<6;i++)setSlot(i,null);
   }
+  const progress=document.querySelector('.move-steps');
+  progress.hidden=!['piece','move','promo'].includes(phase) || restarting;
+  const activeStage=phase==='piece'?0:(!selectedMove && phase==='move'?1:2);
+  for(const [i,item] of Array.from(progress.children).entries()){
+    if(i===activeStage)item.setAttribute('aria-current','step');else item.removeAttribute('aria-current');
+  }
+  const recent=byId('recent-moves'),n=game.history.length;
+  recent.hidden=!n;
+  if(n){
+    // Full pairs in the recent line; the next white move starts a new pair.
+    const from=Math.max(0,2*Math.floor((n-1)/2)-2),lines=[];
+    for(let i=from;i<n;i+=2){
+      const moves=game.history.slice(i,i+2).map(m=>formatMove(m).replaceAll(' ','')+(m.promo?'='+NAMES[m.promo]:''));
+      lines.push((i/2+1)+'. '+moves.join('  '));
+    }
+    recent.textContent='Последние ходы · '+lines.join('   ');
+  }
   const actions=panelActions() && pendingActions();
   if(actions){
     heading.textContent=actions.title;
@@ -493,7 +530,7 @@ function confirmSelectedMove(){
 
 function playWhiteMove(move){
   game=applyMove(game,move);
-  persist();
+  persist();requestAnimationFrame(()=>animatePlayedMove(move));
   selectedPiece=null;selectedMove=null;promoBase=null;piecePage=0;movePage=0;
   const st=gameStatus(game);
   if(st.over){
@@ -518,7 +555,7 @@ function scheduleBot(){
     const claim=drawClaim(game);
     if(claim){phase='over';persist({reason:claim});enterMenu('Чёрные заявили ничью: '+claim+'.');return;}
     const reply=pickBotMove(game);
-    if(reply){game=applyMove(game,reply);persist();}
+    if(reply){game=applyMove(game,reply);persist();requestAnimationFrame(()=>animatePlayedMove(reply));}
     const st2=gameStatus(game);
     if(st2.over){
       phase='over';
@@ -653,6 +690,7 @@ function syncSurface() {
   byId('practice-area').hidden = byId('practice').hidden = probe?.kind!=='menu' || paused;
   byId('practice-area').dataset.step = probe?.trial !== undefined ? String(probe.trial) : '';
   document.body.dataset.probe=probe?.kind || '';
+  document.body.dataset.inputMode=mode;document.body.dataset.phase=phase;
   byId('dwell-speed').hidden = !live || (!probe && !paused);
   byId('dwell-speed').textContent = 'Удержание: '+(dwellMs/1000).toLocaleString('ru')+' с';
   byId('pause').hidden=!live;

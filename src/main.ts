@@ -1,3 +1,7 @@
+import { updateBoardRecord } from './game/scorecard';
+import { introduction } from './gaze-intro';
+import { pieceArt } from './smartbots/pieces';
+import type { Color, PieceSymbol } from 'chess.js';
 // Точка входа: экраны настройки, калибровки, результатов, игры и проверки точности.
 
 import { arrangeFrames } from './gaze/arrange';
@@ -17,7 +21,7 @@ import { reportText } from './report';
 import { setSound, soundBreakDone, soundConfirm, soundOpponent, soundPick, unlockSound } from './sound';
 import { NAME, NEAR, TileFlow, type Tile } from './game/tiles';
 import { addGame, HINTS_LABEL, LEVEL_LABEL, loadHistory, loadProfile, removeLastGame, saveProfile, SIZE_LABEL, SPEEDS, summary, winStreak } from './profile';
-import { biggerSize, chooseTileSize, headCanMove, tileBox, tilesGeometry } from './game/layout';
+import { biggerSize, chooseTileSize, directGeometry, headCanMove, tileBox, tilesGeometry } from './game/layout';
 import { coachText, describeMove, grade, sanRu, threatsTo, threatText, type Grade } from './game/explain';
 import type { Analysis } from './game/bot';
 
@@ -315,12 +319,7 @@ class GazeTargets {
 
 // ---------- геометрия игрового экрана ----------
 function gameLayout() {
-  const vw = innerWidth, vh = innerHeight;
-  const panelW = Math.round(Math.max(240, Math.min(420, vw * 0.28)));
-  const S = Math.floor(Math.min(vh - 32, vw - panelW - 56) / 8) * 8;
-  const total = S + 24 + panelW;
-  const left = Math.max(16, Math.round((vw - total) / 2));
-  return { S, cell: S / 8, boardX: left, boardY: Math.round((vh - S) / 2), panelX: left + S + 24, panelW, vh };
+  return directGeometry(innerWidth, innerHeight);
 }
 
 function errorInCells(px: number) {
@@ -333,15 +332,7 @@ function showHome() {
   cursorVisible = false;
   handler = null;
   app.replaceChildren();
-  const s = el('div', 'screen home light');
-  s.append(el('h1', '', 'Шахматы взглядом'));
-  const go = el('button', 'start-big', 'Старт');
-  go.onclick = () => { unlockSound(); showSetup(); };
-  s.append(go);
-  // для помощника: старт — единственное, что нужно нажать рукой
-  s.append(el('p', 'home-helper', 'Помощнику: нажмите «Старт» и разрешите камеру. Дальше игрок выбирает глазами.'));
-  app.append(s);
-  go.focus();
+  app.append(introduction(() => { unlockSound(); void showSetup(); }));
   // распознавание грузится уже сейчас (камера не нужна): пока помощник усаживает игрока, файлы качаются
   if (tracker instanceof Tracker) tracker.init(ASSET_BASE).catch(() => {});
 }
@@ -350,13 +341,14 @@ async function showSetup() {
   cursorVisible = false;
   handler = null;
   app.replaceChildren();
-  const s = el('div', 'screen');
-  const h = el('h1', '', 'Шахматы взглядом');
+  const s = el('section', 'screen camera-setup');
+  const cap=el('span','setup-label','Шахматная академия · Настройка взгляда');
+  const h = el('h1', '', 'Подготовка камеры');
   const p = el('p', 'big', 'Загружаем распознавание лица…');
   const hint = el('p', '', 'Сядьте прямо, лицо примерно в 50–70 см от экрана, свет спереди. Во время игры старайтесь не двигать головой.');
   const prev = el('div', 'preview');
-  const row = el('div');
-  const go = el('button', 'help', 'Начать калибровку');
+  const row = el('div', 'setup-actions');
+  const go = el('button', 'help setup-start', 'Начать калибровку');
   const fs = el('button', 'help', 'На весь экран');
   const modeBtn = el('button', 'help');
   const MODE_TEXT = {
@@ -387,7 +379,12 @@ async function showSetup() {
   speedBtn.onclick = () => (speedBtn.textContent = `Скорость выбора: ${nextSpeed().label}`);
   row.append(go, ' ', fs, ' ', modeBtn, ' ', speedBtn);
   if (profile.select === 'pursuit') modeBtn.hidden = speedBtn.hidden = true; // только глаза — без лишних кнопок
-  s.append(h, p, prev, hint, row);
+  hint.className='setup-hint';
+  const fallback=el('a','setup-manual','Играть без камеры');
+  fallback.href='?mouse=1';
+  row.append(fallback);
+  p.setAttribute('role','status');
+  s.append(cap,h, p, prev, hint, row);
   app.append(s);
   fs.onclick = () => document.documentElement.requestFullscreen?.().catch(() => {});
 
@@ -428,6 +425,9 @@ async function showSetup() {
             : loadFailed
               ? 'Не удалось загрузить распознавание лица. Проверьте интернет и нажмите «Повторить».'
               : 'Не удалось включить камеру. Нажмите «Повторить». Если не поможет — обновите страницу.';
+    s.classList.add('camera-unavailable');
+    prev.hidden=true;
+    hint.textContent='Партию можно начать без камеры. Если хотите управлять взглядом, проверьте доступ и повторите настройку.';
     console.error(e);
     go.textContent = 'Повторить';
     go.disabled = false;
@@ -436,7 +436,7 @@ async function showSetup() {
   }
   go.disabled = false;
   showCamera(prev);
-  const diag = el('p', '');
+  const diag = el('p', 'setup-diag');
   s.insertBefore(diag, hint);
 
   let okSince: number | null = null;
@@ -1061,7 +1061,7 @@ function chooseColor(fresh = true) {
   const cap = (t: string) => t[0].toUpperCase() + t.slice(1);
   // первая партия — просто «Чем играете?»; дальше — цвет прошлой партии одним выбором
   const played = loadHistory().length > 0;
-  const title = played ? `<b>Играете ${nameOf(last)}, как в прошлый раз?</b>` : '<b>Чем играете?</b>';
+  const title = played ? `<b>Играете ${nameOf(last)}, как в прошлый раз?</b>` : '<b>Выберите цвет фигур</b>';
   pursuitHalves(title, [played ? `Да, ${nameOf(last)}` : cap(nameOf(last)), 'начать партию'], [played ? 'Другой цвет' : cap(nameOf(other)), `играть ${nameOf(other)}`], (side) => {
     if (side === 'left') return start(last);
     // подтверждение: случайный выбор не начинает партию не тем цветом
@@ -1070,6 +1070,13 @@ function chooseColor(fresh = true) {
       start(other);
     }, true);
   }, true);
+  // The two boardside choices have the same silhouette and different livery.
+  // Decoration sits inside the button and does not add a selectable gaze target.
+  app.querySelectorAll<HTMLElement>('.halves .half').forEach((half,i)=>{
+    const icon=el('span','g-side-piece'); icon.setAttribute('aria-hidden','true');
+    icon.innerHTML=pieceArt('k',i===0?last:other); half.prepend(icon);
+  });
+
 }
 
 /** «Продолжить»: партия в памяти — та же, что в сохранении (или новее) — остаётся; иначе загружается из сохранения. */
@@ -1583,10 +1590,11 @@ function showResults(medians: number[]) {
 }
 
 // ---------- доска ----------
-const GLYPH: Record<string, string> = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
+
 
 function buildBoard(S: number, flip = false) {
   const board = el('div', 'board');
+  board.setAttribute('role','group'); board.setAttribute('aria-label','Шахматная доска');
   board.style.width = board.style.height = `${S}px`;
   const squares = new Map<string, HTMLElement>();
   // flip — игрок за чёрных: их фигуры внизу
@@ -1607,6 +1615,11 @@ function buildBoard(S: number, flip = false) {
 }
 
 function setPiece(sq: HTMLElement, piece: { type: string; color: string } | undefined, size: number) {
+  const current = piece ? piece.color + piece.type : '';
+  if (sq.dataset.man === current && sq.dataset.unit === String(size)) return;
+  sq.dataset.man = current; sq.dataset.unit=String(size);
+  const title=piece ? (piece.color==='w' ? 'белые' : 'чёрные') + ', ' + NAME[piece.type] : 'пусто';
+  sq.setAttribute('aria-label', sq.dataset.sq + ', ' + title);
   let p = sq.querySelector<HTMLElement>('.piece');
   if (!piece) {
     p?.remove();
@@ -1617,8 +1630,31 @@ function setPiece(sq: HTMLElement, piece: { type: string; color: string } | unde
     sq.append(p);
   }
   p.className = `piece ${piece.color}`;
-  p.textContent = GLYPH[piece.type] + '︎';
+  p.innerHTML = pieceArt(piece.type as PieceSymbol, piece.color as Color);
   p.style.fontSize = `${Math.round(size * 0.78)}px`;
+}
+
+// Animate outside the measured squares so gaze hit areas and coordinate transforms stay fixed.
+function glidePieces(viewport: HTMLElement, squares: Map<string,HTMLElement>, m: {from:string;to:string}, ply:number, ms:number) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+  const vr=viewport.getBoundingClientRect();
+  const glide=(from:string,to:string)=>{
+    const origin=squares.get(from), target=squares.get(to), man=target?.querySelector<HTMLElement>('.piece');
+    if (!origin || !target || !man?.animate) return false;
+    const a=origin.getBoundingClientRect(), b=target.getBoundingClientRect(), ghost=man.cloneNode(true) as HTMLElement;
+    ghost.classList.add('ghost'); ghost.setAttribute('aria-hidden','true');
+    Object.assign(ghost.style,{visibility:'',left:`${a.left-vr.left}px`,top:`${a.top-vr.top}px`,width:`${a.width}px`,height:`${a.height}px`});
+    viewport.append(ghost); man.style.visibility='hidden'; man.dataset.anim=String(ply);
+    const anim=ghost.animate([{transform:'translate(0,0)'},{transform:`translate(${b.left-a.left}px,${b.top-a.top}px)`}],{duration:ms,easing:'cubic-bezier(.3,0,.2,1)',fill:'forwards'});
+    const done=()=>{ghost.remove(); if (man.dataset.anim===String(ply)) man.style.visibility='';};
+    anim.finished.then(done,done); setTimeout(done,ms+400);
+    return true;
+  };
+  if (!glide(m.from,m.to)) return false;
+  if (squares.get(m.to)?.dataset.man?.endsWith('k') && m.from[0]==='e' && ['g','c'].includes(m.to[0]) && m.from[1]===m.to[1]) {
+    const short=m.to[0]==='g'; glide((short?'h':'a')+m.to[1],(short?'f':'d')+m.to[1]);
+  }
+  return true;
 }
 
 // ---------- экран: игра ----------
@@ -1784,15 +1820,15 @@ function showTilesGame() {
   const flip = ctl.player === 'b';
   // при слежении команды — свет вдоль краёв экрана: «Ещё» сверху, «Пауза» слева, «Подтвердить» справа, «Назад» снизу
   const EDGE = 0; // полос вдоль краёв экрана больше нет
-  const G = tilesGeometry(innerWidth - 2 * EDGE, innerHeight - 2 * EDGE, profile.side, !flow.big ? 0.44 : bigBoard ? 0.55 : 0.34);
+  const G = tilesGeometry(innerWidth - 2 * EDGE, innerHeight - 2 * EDGE, profile.side, bigBoard ? 0.55 : halving ? 0.34 : 0.44);
   G.boardY += EDGE;
   G.sideY += EDGE;
   G.boardX += EDGE;
   G.sideX += EDGE;
   // при делении пополам «Назад» — большой блок под доской, справа только 2 плитки выбора
-  const BACK_H = 200;
-  if (flow.big && !bigBoard && innerWidth > innerHeight) {
-    G.S = Math.min(G.S, innerHeight - 48 - BACK_H);
+  const BACK_H = Math.min(200, Math.floor(innerHeight * 0.28));
+  if (halving) {
+    G.S = Math.floor(Math.min(G.S, innerHeight - 48 - BACK_H) / 8) * 8;
     G.boardY = 16;
   }
   const S = G.S;
@@ -2001,41 +2037,18 @@ function showTilesGame() {
     animatedHere = true;
     const m = ctl.lastMove;
     if (!m) return;
-    const fromEl = squares.get(m.from), toEl = squares.get(m.to);
-    const piece = toEl?.querySelector<HTMLElement>('.piece');
-    if (!fromEl || !toEl || !piece) return;
-    // «уменьшить движение» в системе — фигура сразу на месте, ход видно по подсветке клеток
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches || !piece.animate) return;
-    const vr = viewport.getBoundingClientRect(), a = fromEl.getBoundingClientRect(), b = toEl.getBoundingClientRect();
-    const ghost = piece.cloneNode(true) as HTMLElement;
-    ghost.classList.add('ghost');
-    ghost.style.visibility = ''; // фигуру могла прятать прошлая анимация — копия всё равно видна
-    Object.assign(ghost.style, { left: `${a.left - vr.left}px`, top: `${a.top - vr.top}px`, width: `${a.width}px`, height: `${a.height}px` });
-    viewport.append(ghost);
-    piece.style.visibility = 'hidden';
-    piece.dataset.anim = String(ply);
-    // плавно и коротко: 0,35 с, в спокойном режиме 0,55 с — глаз успевает проследить, ход не тянется
-    const ms = profile.light === 'calm' ? 550 : 350;
-    T.animEnd = performance.now() + ms;
-    const anim = ghost.animate([{ transform: 'translate(0, 0)' }, { transform: `translate(${b.left - a.left}px, ${b.top - a.top}px)` }], { duration: ms, easing: 'cubic-bezier(.3, 0, .2, 1)', fill: 'forwards' });
-    let gone = false;
-    const done = () => {
-      if (gone) return;
-      gone = true;
-      ghost.remove();
-      if (piece.dataset.anim === String(ply)) piece.style.visibility = '';
-    };
-    anim.finished.then(done, done);
-    setTimeout(done, ms + 400);
+    const duration=profile.light==='calm'?550:350;
+    if (glidePieces(viewport,squares,m,ply,duration)) T.animEnd=performance.now()+duration;
+
   }
 
-  const GL: Record<string, string> = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
+
   function tileEl(t: Tile, cls: string) {
     // настоящая кнопка: помощник или игрок с переключателем выбирает её клавишами Tab и Enter/пробел
     const e = el('button', `tile ${cls} ${t.primary ? 'primary' : ''} ${t.wide ? 'wide' : ''} ${t.group !== undefined ? `${t.id.startsWith('grp:') ? 'grp' : 'mark'} grp${t.group}` : ''}`);
     e.type = 'button';
     e.id = `tile-${t.id.replace(':', '-')}`;
-    if (t.glyph) e.append(el('div', 'tile-glyph', GL[t.glyph] + '︎'));
+    if (t.glyph) { const icon=el('div','tile-glyph'); icon.innerHTML=pieceArt(t.glyph as PieceSymbol,ctl.player); e.append(icon); }
     e.append(el('div', 'tile-label', t.label));
     if (t.sub) e.append(el('div', 'tile-sub', t.sub));
     // слежение: полоска набора и слово «Выбираю…» — не только цвет рамки
@@ -2237,7 +2250,7 @@ function showTilesGame() {
     grid.dataset.size = String(profile.size);
     navRow.hidden = nav.length === 0;
     const { step, help } = stepTexts();
-    status.replaceChildren();
+    status.replaceChildren(el('div', 'gaze-match-kicker', 'Шахматная академия · Партия взглядом'));
     // что сделал соперник и что под боем — до первого выбора игрока
     if (ctl.phase === 'piece' && flow.step === 'type') {
       if (T.botLine) status.append(el('div', 'tiles-news', T.botLine));
@@ -2321,10 +2334,13 @@ function showTilesGame() {
     if (!pursuitOn || ctl.phase !== 'paused' || flow.menu !== 'main') return;
     const btn = el('button', 'help helper-menu-btn', 'Помощнику: другие настройки');
     btn.tabIndex = 0;
+    btn.setAttribute('aria-expanded','false');
+    btn.setAttribute('aria-controls','gaze-helper-options');
     btn.onclick = () => {
       const open = root.querySelector('.helper-menu');
-      if (open) return open.remove();
-      const m = el('div', 'helper-menu');
+      if (open) { open.remove(); btn.setAttribute('aria-expanded','false'); return; }
+      btn.setAttribute('aria-expanded','true');
+      const m = el('div', 'helper-menu'); m.id='gaze-helper-options';
       m.append(el('h3', '', 'Настройки для помощника'));
       const L = flow.labels;
       const items: [string, string][] = [
@@ -2342,8 +2358,12 @@ function showTilesGame() {
         b.onclick = () => { m.remove(); onActivate(id, null); };
         m.append(b);
       }
-      m.append(sendButton());
+      m.append(sendButton(), downloadButton());
+      const home=el('a', 'helper-to-academy', 'Вернуться в Академию'); home.href='./academy/';
+      m.append(home);
+      m.onkeydown=e=>{ if(e.key==='Escape'){ e.preventDefault(); m.remove(); btn.setAttribute('aria-expanded','false'); btn.focus(); } };
       root.append(m);
+      m.querySelector('button')?.focus();
     };
     root.append(btn);
   }
@@ -2916,7 +2936,8 @@ function showGame() {
   const panel = el('div', 'panel');
   const status = el('div', 'status');
   const buttons = el('div', 'buttons');
-  panel.append(status, buttons);
+  const record=el('section','gaze-match-record');
+  panel.append(status, buttons, record);
   const banner = el('div', 'banner', 'Не вижу глаз — посмотрите на экран');
   banner.hidden = true;
   root.append(viewport, panel, banner);
@@ -2943,12 +2964,13 @@ function showGame() {
   /** признаки подтверждённых взглядов до подтверждения хода */
   let pending: { kind: string; x: number; y: number; features: number[][] }[] = [];
   let botBusy = false;
+  let shownPly=ctl.game.history().length;
 
   function place() {
     L = gameLayout();
     Object.assign(viewport.style, { left: `${L.boardX}px`, top: `${L.boardY}px`, width: `${L.S}px`, height: `${L.S}px` });
     board.style.width = board.style.height = `${L.S}px`;
-    Object.assign(panel.style, { left: `${L.panelX}px`, top: `${L.boardY}px`, width: `${L.panelW}px`, height: `${L.S}px` });
+    Object.assign(panel.style, { left: `${L.panelX}px`, top: `${L.panelY}px`, width: `${L.panelW}px`, height: `${L.panelH}px` });
   }
 
   function render() {
@@ -2989,6 +3011,9 @@ function showGame() {
       sq.classList.toggle('check', name === kingSq);
       sq.classList.toggle('scan-cur', name === scanSq);
     }
+    const ply=ctl.game.history().length;
+    if (ply>shownPly && ctl.lastMove && !zoomed) glidePieces(viewport,squares,ctl.lastMove,ply,350);
+    shownPly=ply;
     scanEl.hidden = !scanning;
     void scale;
     quadsEl.hidden = mode !== 'pick-quadrant';
@@ -3001,7 +3026,7 @@ function showGame() {
     buttons.replaceChildren();
     btnEls.clear();
     for (const b of btnIds) {
-      const e = el('div', `gbtn ${BTN_CLASS[b] ?? ''}`, BTN_LABEL[b] ?? b);
+      const e = el('button', `gbtn ${BTN_CLASS[b] ?? ''}`, BTN_LABEL[b] ?? b); e.type='button';
       e.id = `btn-${b}`;
       e.onclick = () => onActivate(`btn:${b}`, null);
       buttons.append(e);
@@ -3014,6 +3039,8 @@ function showGame() {
     status.append(ctl.message);
     if (hint) status.append(el('small', '', hint));
     status.append(el('small', '', `Точность ≈ ${errorInCells(calibrator.errorP80()).toFixed(1)} клетки · уровень бота ${botLevel()}`));
+
+    updateBoardRecord(record,g);
 
     // цели для взгляда
     const map = new Map<string, HTMLElement>();
@@ -3115,7 +3142,7 @@ async function runAccuracyTest() {
   const { board, squares } = buildBoard(L.S);
   viewport.append(board);
   const panel = el('div', 'panel');
-  Object.assign(panel.style, { left: `${L.panelX}px`, top: `${L.boardY}px`, width: `${L.panelW}px`, height: `${L.S}px` });
+  Object.assign(panel.style, { left: `${L.panelX}px`, top: `${L.panelY}px`, width: `${L.panelW}px`, height: `${L.panelH}px` });
   const status = el('div', 'status', 'Проверка точности. Смотрите на подсвеченную клетку.');
   panel.append(status);
   root.append(viewport, panel);

@@ -9,7 +9,7 @@ const T = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', 
 const server = createServer(async (req, res) => { const p = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^\/+/, '') || 'index.html'; try { const b = await readFile(join(root, p)); res.writeHead(200, { 'content-type': T[extname(p)] ?? 'application/octet-stream' }); res.end(b); } catch { res.writeHead(404).end(); } }).listen(0);
 const base = `http://localhost:${server.address().port}/`;
 const out = new URL('./out/', import.meta.url).pathname; await mkdir(out, { recursive: true });
-const browser = await chromium.launch();
+const browser = await chromium.launch({channel:process.env.PLAYWRIGHT_CHANNEL || undefined});
 const page = await browser.newPage({ viewport: { width: 1414, height: 787 } });
 const errors = [];
 page.on('pageerror', (e) => errors.push('pageerror ' + e));

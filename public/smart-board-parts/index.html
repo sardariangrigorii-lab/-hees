@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Смарт-доска: список покупок</title>
+<style>
+  :root { --ink:#2b2118; --muted:#7a6a5a; --line:#e4dccf; --accent:#3b2a1e; --bg:#faf7f2; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { max-width:900px; margin:0 auto; padding:32px 20px 64px; }
+  h1 { font-size:30px; margin:0 0 6px; }
+  h2 { font-size:22px; margin:36px 0 10px; padding-top:8px; border-top:1px solid var(--line); }
+  h3 { font-size:18px; margin:28px 0 8px; }
+  .meta { color:var(--muted); margin:0 0 14px; font-size:14px; }
+  .pdf { display:inline-block; background:var(--accent); color:#fff; text-decoration:none; padding:10px 18px; border-radius:8px; font-weight:600; }
+  table { width:100%; border-collapse:collapse; margin:10px 0; font-size:15px; background:#fff; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { background:#f1ebe1; font-weight:600; }
+  td:last-child, th:last-child { white-space:nowrap; }
+  tr.total td { background:#f6f1e8; }
+  a { color:#8a4b14; }
+  @media (max-width:600px) { table { font-size:13px; } th, td { padding:6px; } td:last-child { white-space:normal; } }
+  @media print { body { background:#fff; } .pdf { display:none; } main { padding:0; } h2 { break-after:avoid; } tr { break-inside:avoid; } }
+</style>
+</head>
+<body><main>
+
+<header>
+  <h1>Смарт-доска: список покупок</h1>
+  <p class="meta">6 декабря 2026 · цены примерные, по памяти о типичных ценах AliExpress, на сайте не сверены</p>
+  <a class="pdf" href="spisok-pokupok.pdf" download>Скачать PDF</a>
+</header>
+
+<h2>Коротко</h2>
+<p>Вся механика и электроника укладываются примерно в <b>97 € (около 100 $)</b>, если брать на AliExpress обычные детали от 3D-принтеров. Корпус из акрила и печать пластиковых деталей сюда не входят.</p>
+<ul>
+<li><b>Направляющие:</b> гладкие валы 8 мм с подшипниками LM8UU, как в дешёвых принтерах. Самый дешёвый вариант и тонкий.</li>
+<li><b>Схема: CoreXY.</b> Оба мотора стоят неподвижно в задних углах, двигается только лёгкая каретка.</li>
+<li><b>Моторы: 2 плоских NEMA17</b>, драйверы TMC2209 и выносной блок питания 24 В: моторы тихие и быстрые, каретка пересекает доску за 2–3 секунды.</li>
+<li><b>Подъём магнита:</b> сервопривод SG90.</li>
+<li><b>Мозг:</b> обычная ESP32 DevKit за 4 €.</li>
+<li><b>Датчиков под клетками нет.</b> Ход человека сообщается на телефоне или странице бота, голосом или кнопками.</li>
+<li><b>Толщина корпуса:</b> около 6 см.</li>
+</ul>
+
+<h2>Механика XY</h2>
+<p>Нужен ход около 61 см по X (до дальних стоянок) и около 44 см по Y. Длины ниже для корпуса 78 см; при другой ширине валы X меняются на ту же разницу.</p>
+<table><thead><tr><th>Деталь</th><th>Сколько</th><th>Что искать на AliExpress</th><th>≈ €</th></tr></thead><tbody>
+<tr><td>Гладкий вал 8 мм, 500 мм</td><td>2</td><td><a href="https://www.aliexpress.com/wholesale?SearchText=8mm+smooth+rod+500mm" target="_blank" rel="noopener">8mm smooth rod 500mm</a></td><td>7</td></tr>
+<tr><td>Гладкий вал 8 мм, 700 мм</td><td>2</td><td><a href="https://www.aliexpress.com/wholesale?SearchText=8mm+smooth+rod+700mm" target="_blank" rel="noopener">8mm smooth rod 700mm</a></td><td>9</td></tr>
+<tr><td>Линейный подшипник LM8UU</td><td>10 (8 + 2 запас)</td><td><a href="https://www.aliexpress.com/wholesale?SearchText=LM8UU+10pcs" target="_blank" rel="noopener">LM8UU 10pcs</a></td><td>4</td></tr>
+<tr><td>Держатели валов</td><td>8</td><td>напечатать (бесплатно) или <a href="https://www.aliexpress.com/wholesale?SearchText=SK8+rod+support" target="_blank" rel="noopener">SK8 rod support</a> за 4 €</td><td>0</td></tr>
+</tbody></table>
+
+<h2>Моторы и ремни</h2>
+<table><thead><tr><th>Деталь</th><th>Сколько</th><th>Что искать на AliExpress</th><th>≈ €</th></tr></thead><tbody>
+<tr><td>Шаговый мотор NEMA17 «блинчик» 20–23 мм</td><td>2</td><td><a href="https://www.aliexpress.com/wholesale?SearchText=NEMA17+pancake+stepper+20mm" target="_blank" rel="noopener">NEMA17 pancake stepper 20mm</a></td><td>16</td></tr>
+<tr><td>Драйвер TMC2209 (тихий, на 24 В держит скорость)</td><td>2</td><td><a href="https://www.aliexpress.com/wholesale?SearchText=TMC2209+stepstick" target="_blank" rel="noopener">TMC2209 stepstick</a> (или <a href="https://www.aliexpress.com/wholesale?SearchText=A4988" target="_blank" rel="noopener">A4988</a> за 1 € штука)</td><td>7</td></tr>
+<tr><td>Набор GT2: ремень 5 м, 2 шкива 20T 5 мм, ролики</td><td>1 набор</td><td><a href="https://www.aliexpress.com/wholesale?SearchText=GT2+belt+5m+pulley+idler+kit" target="_blank" rel="noopener">GT2 belt 5m pulley idler kit</a></td><td>8</td></tr>
+<tr><td>Концевик механический</td><td>2</td><td><a href="https://www.aliexpress.com/wholesale?SearchText=mechanical+endstop+3pin" target="_blank" rel="noopener">mechanical endstop 3pin</a></td><td>2</td></tr>
+</tbody></table>
+<p>Для CoreXY нужно 8 роликов (4 с зубьями, 4 гладких), проверьте, что они есть в наборе.</p>
+
+<h2>Подъём магнита и фигуры</h2>
+<table><thead><tr><th>Деталь</th><th>Сколько</th><th>Что искать на AliExpress</th><th>≈ €</th></tr></thead><tbody>
+<tr><td>Сервопривод SG90</td><td>2 (1 запас)</td><td><a href="https://www.aliexpress.com/wholesale?SearchText=SG90+servo" target="_blank" rel="noopener">SG90 servo</a></td><td>3</td></tr>
+<tr><td>Неодимовый магнит на каретку 20×5 мм</td><td>2</td><td><a href="https://www.aliexpress.com/wholesale?SearchText=neodymium+magnet+20x5mm" target="_blank" rel="noopener">neodymium magnet 20x5mm</a></td><td>2</td></tr>
+<tr><td>Магниты в фигуры 10×3 мм</td><td>40</td><td><a href="https://www.aliexpress.com/wholesale?SearchText=neodymium+magnet+10x3mm+50pcs" target="_blank" rel="noopener">neodymium magnet 10x3mm 50pcs</a></td><td>4</td></tr>
+<tr><td>Войлочные наклейки под фигуры</td><td>40</td><td><a href="https://www.aliexpress.com/wholesale?SearchText=felt+pads+self+adhesive+25mm" target="_blank" rel="noopener">felt pads self adhesive 25mm</a></td><td>2</td></tr>
+</tbody></table>
+<p>SG90 лёжа занимает 12 мм по высоте и поднимает магнит рычагом на 6–8 мм.</p>
+
+<h2>Электроника и питание</h2>
+<table><thead><tr><th>Деталь</th><th>Сколько</th><th>Что искать на AliExpress</th><th>≈ €</th></tr></thead><tbody>
+<tr><td>ESP32 DevKit (WROOM-32)</td><td>1</td><td><a href="https://www.aliexpress.com/wholesale?SearchText=ESP32+DevKit+V1+type-c" target="_blank" rel="noopener">ESP32 DevKit V1 type-c</a></td><td>4</td></tr>
+<tr><td>Кнопки плоские металлические 16 мм</td><td>3</td><td><a href="https://www.aliexpress.com/wholesale?SearchText=16mm+metal+push+button+momentary+flat" target="_blank" rel="noopener">16mm metal push button momentary flat</a></td><td>4</td></tr>
+<tr><td>Выносной блок питания 24 В 3 А (адаптер в розетку, разъём 5,5×2,1)</td><td>1</td><td><a href="https://www.aliexpress.com/wholesale?SearchText=24V+3A+power+adapter+EU" target="_blank" rel="noopener">24V 3A power adapter EU</a></td><td>8</td></tr>
+<tr><td>Понижающий модуль 24 → 5 В</td><td>1</td><td><a href="https://www.aliexpress.com/wholesale?SearchText=LM2596+step+down" target="_blank" rel="noopener">LM2596 step down</a></td><td>2</td></tr>
+<tr><td>Гнездо питания и конденсаторы 100 мкФ / 1000 мкФ</td><td>набор</td><td><a href="https://www.aliexpress.com/wholesale?SearchText=DC+jack+5.5x2.1+panel" target="_blank" rel="noopener">DC jack 5.5x2.1 panel</a>, <a href="https://www.aliexpress.com/wholesale?SearchText=electrolytic+capacitor+kit" target="_blank" rel="noopener">electrolytic capacitor kit</a></td><td>2</td></tr>
+<tr><td>По желанию: усилитель MAX98357A и динамик 40 мм</td><td>1</td><td><a href="https://www.aliexpress.com/wholesale?SearchText=MAX98357A+I2S" target="_blank" rel="noopener">MAX98357A</a>, <a href="https://www.aliexpress.com/wholesale?SearchText=speaker+40mm+3W" target="_blank" rel="noopener">speaker 40mm 3W</a></td><td>3</td></tr>
+</tbody></table>
+<p>Динамик можно не покупать, если доска говорит через телефон или страницу бота.</p>
+
+<h2>Провода и крепёж</h2>
+<table><thead><tr><th>Деталь</th><th>Сколько</th><th>Что искать на AliExpress</th><th>≈ €</th></tr></thead><tbody>
+<tr><td>Провода 22 и 26 AWG</td><td>набор</td><td><a href="https://www.aliexpress.com/wholesale?SearchText=silicone+wire+22awg+26awg+kit" target="_blank" rel="noopener">silicone wire 22awg 26awg kit</a></td><td>4</td></tr>
+<tr><td>Dupont-провода и разъёмы</td><td>набор</td><td><a href="https://www.aliexpress.com/wholesale?SearchText=dupont+jumper+wire+kit" target="_blank" rel="noopener">dupont jumper wire kit</a></td><td>3</td></tr>
+<tr><td>Винты и гайки M3</td><td>набор</td><td><a href="https://www.aliexpress.com/wholesale?SearchText=M3+screw+nut+assortment" target="_blank" rel="noopener">M3 screw nut assortment</a></td><td>4</td></tr>
+<tr><td>Макетная плата 7×9 см и гребёнки</td><td>2</td><td><a href="https://www.aliexpress.com/wholesale?SearchText=PCB+prototype+board+7x9" target="_blank" rel="noopener">PCB prototype board 7x9</a></td><td>2</td></tr>
+</tbody></table>
+
+<h2>Сумма</h2>
+<table><thead><tr><th>Группа</th><th>≈ €</th></tr></thead><tbody>
+<tr><td>Механика XY</td><td>20</td></tr>
+<tr><td>Моторы и ремни</td><td>33</td></tr>
+<tr><td>Магнит и фигуры</td><td>11</td></tr>
+<tr><td>Электроника и питание</td><td>20 (23 с динамиком)</td></tr>
+<tr><td>Провода и крепёж</td><td>13</td></tr>
+<tr class="total"><td><b>Итого</b></td><td><b>около 97 €</b></td></tr>
+</tbody></table>
+<p>Корпус отдельно: акрил. Крышка из матового акрила 3 мм с печатью поля снизу, дно и стенки из акрила 3–5 мм. Листы: <a href="https://www.aliexpress.com/wholesale?SearchText=acrylic+sheet+3mm+matte" target="_blank" rel="noopener">acrylic sheet 3mm matte</a>, но удобнее заказать лазерную резку по чертежу в местной мастерской. Примерно 25–40 €. Пластиковые детали (каретка, крепления моторов и роликов) печатаются на 3D-принтере.</p>
+<p>Покупать лучше в два захода. Сначала один вал, один мотор, драйвер, ESP32, SG90 и магниты, чтобы проверить, тянет ли магнит фигуру через крышку и не сдвигает ли соседнюю. Потом всё остальное.</p>
+
+<h3>Как удешевить до 75–80 €</h3>
+<table><thead><tr><th>Замена</th><th>Экономия, €</th><th>Чем платим</th></tr></thead><tbody>
+<tr><td>Старый выносной блок 19–24 В от 2 А, который есть дома (например, от ноутбука)</td><td>6</td><td>ничем, если разъём подходит</td></tr>
+<tr><td>Тактовые кнопки 12×12 мм с напечатанными колпачками разной формы (<a href="https://www.aliexpress.com/wholesale?SearchText=tactile+switch+12x12mm" target="_blank" rel="noopener">tactile switch 12x12</a>)</td><td>3</td><td>на ощупь чуть дешевле</td></tr>
+<tr><td>Драйверы A4988 вместо TMC2209</td><td>3</td><td>моторы заметно шумнее</td></tr>
+<tr><td>Магниты 8×2 мм в фигуры вместо 10×3 (<a href="https://www.aliexpress.com/wholesale?SearchText=neodymium+magnet+8x2mm+100pcs" target="_blank" rel="noopener">neodymium magnet 8x2mm</a>)</td><td>2</td><td>слабее держат, проверить на пробе</td></tr>
+<tr><td>Концевики: голые микропереключатели KW10 (<a href="https://www.aliexpress.com/wholesale?SearchText=KW10+micro+switch" target="_blank" rel="noopener">KW10 micro switch</a>)</td><td>1</td><td>паять провода самим</td></tr>
+<tr><td>Войлок: один лист, кружки вырезать (<a href="https://www.aliexpress.com/wholesale?SearchText=self+adhesive+felt+sheet" target="_blank" rel="noopener">self adhesive felt sheet</a>)</td><td>1</td><td>время на вырезание</td></tr>
+</tbody></table>
+<p>На AliExpress выгодно собирать заказ из товаров с пометкой «Choice»: от 10 € доставка бесплатная. В каждой ссылке отсортируйте по цене и смотрите на рейтинг продавца от 95%. Ссылки ведут на поиск, а не на конкретный товар.</p>
+
+<h2>Две каретки</h2>
+<p><b>Ускоряют только расстановку и уборку фигур, не игру.</b> Одна каретка расставляет 32 фигуры примерно за 1–1,5 минуты, две за 40–60 секунд: одна ставит белые, другая чёрные. Ход бота в игре занимает 2–3 секунды и так и так.</p>
+<ul>
+<li><b>Схема уже не CoreXY.</b> Две независимые балки ездят по общим валам Y, у каждой свой мотор Y и свой мотор X. Всего 4 мотора.</li>
+<li><b>Балки не могут разъехаться.</b> Программа следит, чтобы каретки не столкнулись.</li>
+<li><b>Толщина не растёт,</b> обе балки на одном уровне.</li>
+</ul>
+<table><thead><tr><th>Что докупить</th><th>Сколько</th><th>≈ €</th></tr></thead><tbody>
+<tr><td>Мотор NEMA17 «блинчик»</td><td>+2</td><td>16</td></tr>
+<tr><td>Драйвер TMC2209</td><td>+2</td><td>7</td></tr>
+<tr><td>Вал 8 мм 700 мм для второй балки</td><td>+2</td><td>9</td></tr>
+<tr><td>LM8UU</td><td>+4</td><td>3</td></tr>
+<tr><td>Набор ремня GT2 со шкивами</td><td>+1</td><td>8</td></tr>
+<tr><td>Вал 5 мм и шкивы, чтобы каждую балку тянуть с двух сторон</td><td>2 комплекта</td><td>12</td></tr>
+<tr><td>Сервопривод SG90</td><td>+1</td><td>2</td></tr>
+<tr><td>Концевик</td><td>+2</td><td>2</td></tr>
+<tr><td>Блок питания 24 В 5 А вместо 3 А</td><td>замена</td><td>+5</td></tr>
+<tr class="total"><td><b>Итого добавить</b></td><td></td><td><b>около 64</b></td></tr>
+</tbody></table>
+<p>С двумя каретками всё стоит <b>около 160 €</b> вместо 97 €. Рекомендация: начать с одной быстрой каретки.</p>
+
+</main></body>
+</html>

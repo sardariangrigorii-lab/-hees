@@ -3,7 +3,9 @@
     "@dimforge/rapier3d-compat": "^0.14.0",
     "esbuild": "^0.25.0",
     "playwright-core": "^1.49.1",
-    "three": "^0.160.0"
+    "qrcode": "^1.5.4",
+    "three": "^0.160.0",
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "prettier": "^3.4.2"
@@ -13,6 +15,7 @@
   "private": true,
   "scripts": {
     "build": "node build.mjs",
-    "test": "node testall.cjs"
+    "test": "node testall.cjs",
+    "table": "node phone/server.mjs"
   }
 }

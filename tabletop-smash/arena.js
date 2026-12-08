@@ -503,6 +503,7 @@ export function buildArena(scene, r) {
       );
       group.forEach((v, i) => {
         v.updateMatrix();
+        (inst.userData.rest??=[]).push(v.position.y);
         inst.setMatrixAt(i, v.matrix);
         inst.setColorAt(i, v.material.color);
         v.material.dispose();

@@ -1,3 +1,4 @@
+import { buildShell, studioSpecs, studioRows, studioPhotos } from "./studio-machines.js";
 import { dressRhino } from "./rhino.js";
 import edgeURL from "./machined-edge.webp";
 import { tireCrown, wheelRim, chassisDetail } from "./running-gear.js";
@@ -69,6 +70,7 @@ export const catalog = [
     "#8dbafa",
     "Подведи рога под борт и подбрось машину. Иней перед носом снижает сцепление шин.",
   ],
+  ...studioRows,
 ].map(([name, type, weapon, skill, mass, speed, color, desc], i) => ({
   name,
   type,
@@ -78,7 +80,8 @@ export const catalog = [
   speed: speed * 2.25,
   color,
   desc,
-  image: assets[i].tex,
+  image: assets[i]?.tex ?? studioPhotos[i-6],
+  invertible: i === 7,
 }));
 const mat = (color, metalness = 0.5, roughness = 0.38) =>
   new T.MeshStandardMaterial({ color, metalness, roughness });
@@ -350,6 +353,7 @@ function sidewallMat(i) {
     roughness: 0.82,
   }));
 }
+const specs = [...assets, ...studioSpecs];
 const prototypes = [];
 function makeModel(i, classic) {
   const g = new T.Group(),
@@ -357,12 +361,16 @@ function makeModel(i, classic) {
     wheels = [],
     tools = [],
     accent = mat(catalog[i].color, 0.55, 0.3),
-    a = assets[i];
+    a = specs[i];
   const bit = (o, kind) => {
     o.userData.kind = kind;
     parts.push(o);
     return o;
   };
+  if (i >= 6) {
+    const shell = buildShell(i, g, add);
+    parts.push(...shell.parts); tools.push(...shell.tools);
+  } else {
   chassisDetail(g, i, a, { steel, under, brass }, add, bar);
   const panels = [];
   for (const p of hulls(i)) {
@@ -510,12 +518,15 @@ function makeModel(i, classic) {
     const top = mount(0, -0.12);
     if (top) {
       const glass = new T.MeshPhysicalMaterial({
-        color: 0x174958,
+        color: 0xa2dbe3,
+        transmission: 1, ior: 1.58, thickness: 0.045,
         metalness: 0.3,
         roughness: 0.17,
         clearcoat: 1,
         clearcoatRoughness: 0.09,
       });
+      add(top, new RoundedBoxGeometry(.077,.023,.20,2,.009), under,0,.006,0);
+      add(top,new T.SphereGeometry(.017,12,8),new T.MeshStandardMaterial({color:0xaffcff,emissive:0x44e5f4,emissiveIntensity:2}),0,.014,.055);
       const lens = add(
         top,
         new T.SphereGeometry(1, 32, 14),
@@ -579,6 +590,7 @@ function makeModel(i, classic) {
         steel,
       );
     }
+  }
   }
   for (const [x, z, r, w] of a.wheels) {
     const s = Math.sign(x),
@@ -706,8 +718,9 @@ function makeModel(i, classic) {
       accent,
     );
   }
+  const panels = g.children.filter(p => p.userData.shellKind);
   if (i === 2 && !classic) dressRhino(panels, wheels);
-  if (i !== 2) {
+  if (i < 6 && i !== 2) {
     // Use the armour that actually owns the marking, including after detachment.
     const inset = new T.MeshPhysicalMaterial({
       color: catalog[i].color,
@@ -803,8 +816,8 @@ export function buildModel(i, classic = false) {
     parts,
     wheels,
     tools,
-    width: assets[i].width,
-    length: assets[i].length,
+    width: specs[i].width,
+    length: specs[i].length,
   };
 }
 let shadowTex;

@@ -10,6 +10,8 @@ for (const t of [
   "overrun-check.cjs",
   "ring-check.cjs",
   "damage-drive-check.cjs",
+  "studio-check.cjs",
+  "phone-check.cjs",
 ]) {
   const run = spawnSync(
     process.execPath,

@@ -229,6 +229,12 @@ export class Effects {
     }
   }
   event(kind, p, power, b, dir) {
+    if(kind==="oil"){
+      const geo=new T.CircleGeometry(.57,36),v=geo.attributes.position;
+      for(let i=1;i<v.count;i++){const scale=1+.09*Math.sin(i/36*Math.PI*10);v.setXY(i,v.getX(i)*scale,v.getY(i)*scale);}
+      const oil=new T.Mesh(geo,new T.MeshPhysicalMaterial({color:0x171b1c,roughness:.27,metalness:.48,iridescence:.9,iridescenceIOR:1.33,transparent:true,opacity:.48,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-3}));
+      oil.rotation.x=-Math.PI/2;oil.position.copy(p);this.scene.add(oil);this.decals.push({o:oil,life:6});return;
+    }
     const burst = this.pyro.event(kind, p, power, b, dir);
     if (["land", "squeal", "rubber", "tire-metal"].includes(kind)) return;
     if (kind === "scrape") {
@@ -525,6 +531,7 @@ export class Sound {
     o.stop(t + dur + 0.02);
   }
   fx(kind, p, n, b, burst = false) {
+    if(kind==="oil")return;
     const pan = this.panOf(p); // [ТЗ3 BUG-05] было p.x * 0.09 — без учёта поворота камеры
     if (burst) {
       this.tone(113, 34, 0.43, 0.65, "sine", pan);
@@ -562,8 +569,25 @@ export class Sound {
     else if (kind === "boost") this.tone(95, 480, 0.31, 0.16, "triangle", pan);
     else this.tone(265, 90, 0.16, 0.13, "square", pan);
   }
+  // [ТЗ3 BUG-07] A single filtered loop for each pair of sliding panels.
+  friction(key,mode,point,power){
+    this.rubs??=new Map();let voice=this.rubs.get(key);
+    if(mode==="end"){if(voice){voice.gain.gain.setTargetAtTime(.0001,this.ctx.currentTime,.018);voice.source.stop(this.ctx.currentTime+.09);this.rubs.delete(key);}return;}
+    if(!this.ctx||this.muted)return;
+    const c=this.ctx;
+    if(!voice){const source=c.createBufferSource(),filter=c.createBiquadFilter(),gain=c.createGain(),pan=c.createStereoPanner();
+      source.buffer=this.noise;source.loop=true;filter.type="bandpass";filter.Q.value=1.6;gain.gain.value=0;
+      source.connect(filter).connect(gain).connect(pan).connect(this.bus);source.start();
+      source.onended=()=>{source.disconnect();filter.disconnect();gain.disconnect();pan.disconnect();};
+      voice={source,filter,gain,pan};this.rubs.set(key,voice);}
+    voice.pan.pan.setTargetAtTime(this.panOf(point),c.currentTime,.04);
+    voice.gain.gain.setTargetAtTime(Math.min(.27,power*.15),c.currentTime,.025);
+    voice.filter.frequency.setTargetAtTime(740+power*1300,c.currentTime,.035);
+  }
+  stopFriction(){if(this.rubs)for(const key of this.rubs.keys())this.friction(key,"end");}
   cheer(pan = 0) {
-    this.noiseAt(1150, 1.16, 0.45, pan);
+    this.noiseAt(420,.72,.24,-pan*.45,.45);
+    this.noiseAt(1150, 1.16, 0.36, pan);
     this.tone(1850, 1550, 0.45, 0.04, "sine", pan);
   }
   drive(bots = [], focus, camera) {

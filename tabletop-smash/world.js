@@ -1,3 +1,4 @@
+import { actuators, applySpring, GAME_CONFIG } from "./studio-drive.js";
 import { prepareDamage, dentPanel, showDents } from "./damage.js";
 import R from "@dimforge/rapier3d-compat";
 import * as T from "three";
@@ -107,10 +108,10 @@ export class Heat {
     this.t = 0;
     this.closed = false;
     this.pieces = [];
-    this.ice = [];
+    this.ice = [];this.oil=[];
     this.chassis = new Map();
     this.colliderParts = new Map();
-    this.touches = new Map();
+    this.touches = new Map();this.sliding=new Map();
     this.outs = [];
     this.tiltDir =
       ((order.reduce((n, id) => n * 7 + id + 1, 0) % 360) * Math.PI) / 180;
@@ -453,6 +454,13 @@ export class Heat {
     this.loosenTrim(b, point, amount);
     b.dmg += amount;
     part.userData.hp -= amount;
+    if(hp.kind==="armor" && hp.hp>0 && hp.hp/hp.capacity<.4){
+      if(!part.buckle){part.buckle={x:part.rotation.x,z:part.rotation.z,side:Math.sign(at.x)||1,end:Math.sign(at.z)||1};}
+      const angle=Math.min(.18,(.4-hp.hp/hp.capacity)*.46);
+      part.rotation.x=part.buckle.x+angle*part.buckle.end;
+      part.rotation.z=part.buckle.z-angle*part.buckle.side;
+      this.w.getCollider(hp.collider)?.setRotationWrtParent(part.quaternion);
+    }
     if (part.userData.hp > 0) return;
     const pos = part.getWorldPosition(V()),
       q = part.getWorldQuaternion(new T.Quaternion()),
@@ -475,6 +483,10 @@ export class Heat {
         this.w.removeCollider(c, true);
         b.body.recomputeMassPropertiesFromColliders();
       }
+    }
+    if(part.userData.pressure){
+      b.pressureLost=true;
+      if(b.id===11){const patch=pos.clone().setY(.018);this.oil.push({p:patch,t:this.t+6});this.fx("oil",patch,1,b);}
     }
     this.scene.attach(part);
     const d = this.w.createRigidBody(
@@ -629,7 +641,7 @@ export class Heat {
     return {
       x: heading.x,
       z: heading.z,
-      a: dist < 2.6 || b.id === 4,
+      a: dist < 2.6 || [4,6,7,10].includes(b.id),
       b: dist < 2.5 && Math.sin(this.t * 3 + b.s) > 0.25,
       boost:
         dist > 2.3 &&
@@ -775,6 +787,7 @@ export class Heat {
     }
   }
   wheelSupport(b, wheel, hub, u, axleY) {
+    if (b.stats.invertible && u.y < -.42) u = u.clone().negate();
     if (u.y <= 0.42) return null;
     const data = wheel.userData;
     const tireDepth =
@@ -848,7 +861,11 @@ export class Heat {
       const hub = V().copy(wheel.position);
       hub.y -= 0.204;
       hub.applyQuaternion(rotation).add(p);
-      const support = this.wheelSupport(b, wheel, hub, u, axleY);
+      const spring = GAME_CONFIG.vehicle === "raycast" && (u.y>.5 || b.stats.invertible && u.y<-.5)
+        ? applySpring(this,b,wheel,hub,u.y<0?u.clone().negate():u,dt):null;
+      const road=this.wheelSupport(b,wheel,hub,u,axleY);
+      const support=road||spring;
+      if(road && spring && road.bot===spring.bot && road.ground===spring.ground) road.load+=spring.load;
       if (support) supports.set(wheel, support);
     }
     if (
@@ -865,7 +882,10 @@ export class Heat {
       this.impulse(b, V(0, mass * 1.3, 0));
       b.righted = this.t + 1.6;
     }
+    if (b.id >= 6 && !(b.off > this.t)) actuators(this,b,c,edge,dt);
     b.shift = Math.max(0, b.shift - dt);
+    if(edge.boost)b.pendingBoost=true;
+    if(!c.boost)b.pendingBoost=false;
     if (!supports.size) {
       b.pedal = Math.abs(pedalCommand);
       const targetRpm = 0.12 + 0.88 * power * b.pedal;
@@ -873,13 +893,14 @@ export class Heat {
       b.drive = 0;
       return;
     }
-    if (edge.boost && b.turbo > 0) {
+    if (b.pendingBoost && b.turbo > 0) {
+      b.pendingBoost=false;
       b.turbo--;
       b.boost = 1.5;
       b.heat = Math.min(100, b.heat + 8);
       this.fx("boost", p, 0.5, b, f);
     }
-    this.weapon(b, c, edge);
+    if (b.id < 6) this.weapon(b, c, edge);
     const v = V().copy(b.body.linvel()),
       wx = b.body.angvel();
     let roadWheels = 0;
@@ -906,7 +927,7 @@ export class Heat {
         Math.cos(Math.atan2(dx, dz) - Math.atan2(f.x, f.z)),
       );
     }
-    const turns = b.id === 4 ? 1 - b.spin * 0.42 : 1;
+    const turns = [4,6,7,10].includes(b.id) ? 1 - Math.abs(b.spin) * 0.42 : 1;
     const weightImpulse = Math.max(0.001, b.body.mass() * 11 * dt);
     const condition = clamp(
       Array.from(supports.values()).reduce((v, s) => v + s.load, 0) /
@@ -964,7 +985,7 @@ export class Heat {
       power;
     const braking = forwardSpeed * throttle < -0.16;
     const grip =
-      (iced ? 0.45 : 1) *
+      (iced ? 0.45 : this.oil.some(o=>o.p.distanceToSquared(p)<.44) ? .55 : 1) *
       (1 - 0.83 * clamp((b.skidUntil - this.t) / 0.28, 0, 1));
     // A released pedal lets the body roll. Tire forces taper during an impact slide.
     const acceleration =
@@ -1089,7 +1110,7 @@ export class Heat {
     if (a === b || !a.live || !b.live) return;
     if (a.s > b.s) [a, b] = [b, a];
     const key = a.s * 8 + b.s;
-    if ((this.touches.get(key) ?? -2) > this.t - 0.15) return;
+    const recent=(this.touches.get(key) ?? -2)>this.t-.15;
     const reversed = this.chassis.get(ca.handle) !== a;
     const record = (normal, p, count, separated = false) => {
       const relative = atPoint(a.preVel, a.preAng, a.preCom, p).sub(
@@ -1101,6 +1122,15 @@ export class Heat {
         pb = this.colliderParts.get((reversed ? ca : cb).handle);
       const rubber =
         pa?.userData.kind === "wheel" || pb?.userData.kind === "wheel";
+      // [ТЗ3 BUG-07] Sliding survives the impact cooldown and ends after three silent ticks.
+      if(!separated&&!rubber && tangent.length()>1.1 && Math.abs(closing)<tangent.length()*.7){
+        const previous=this.sliding.get(key);
+        if(!previous||this.t-previous.pulse>=.05){
+          this.onScrape?.(key,previous?"update":"start",p,clamp(tangent.length()*.22,.2,1.5),tangent.clone().normalize(),a);
+          this.sliding.set(key,{pulse:this.t,seen:this.t});
+        }else previous.seen=this.t;
+      }
+      if(recent)return;
       const restitution = (ca.restitution() + cb.restitution()) * 0.5;
       for (const [src, dst, sign] of [
         [a, b, 1],
@@ -1228,6 +1258,7 @@ export class Heat {
     scrape,
     separated,
   }) {
+    if (scrape && this.onScrape && this.sliding.has(key)) return;
     if (scrape) {
       this.touches.set(key, this.t);
       this.fx(
@@ -1409,6 +1440,7 @@ export class Heat {
     const playing = !this.closed && !coast;
     const previousRadius = this.r;
     if (playing) {
+      this.oil=this.oil.filter(o=>o.t>this.t);
       this.ice = this.ice.filter((o) => o.t > this.t);
       this.r =
         this.mode === 3
@@ -1449,6 +1481,7 @@ export class Heat {
       if (playing) this.collectImpact(e, hits);
     });
     for (const hit of hits.values()) this.contact(hit);
+    for(const [key,event] of this.sliding)if(!playing||this.t-event.seen>dt*3){this.onScrape?.(key,"end");this.sliding.delete(key);}
     const crossings = [];
     for (const b of this.bots) {
       this.sync(b);
@@ -1469,7 +1502,7 @@ export class Heat {
         )
           .applyQuaternion(rot)
           .add(p);
-        const support = this.wheelSupport(b, wheel, hub, u, axleY);
+        const support = this.wheelSupport(b, wheel, hub, u, axleY) || (GAME_CONFIG.vehicle==="raycast"?b.tireSupports.get(wheel):null);
         data.prevCompression = data.compression ?? 0;
         if (support && (data.airTicks ?? 0) >= 3) {
           const approach = atPoint(b.preVel, b.preAng, b.preCom, hub);
@@ -1563,7 +1596,7 @@ export class Heat {
           tool.rotation.y = b.grip ? -0.22 * Math.sign(tool.position.x) : 0;
       }
       if (!playing || !b.live) continue;
-      b.flipped = u.y < -0.5 ? b.flipped + dt : 0;
+      b.flipped = !b.stats.invertible && u.y < -0.5 ? b.flipped + dt : 0;
       b.side = u.y >= -0.5 && u.y < 0.5 && len(v) < 0.13 ? b.side + dt : 0;
       b.stuck = !b.m.wheels.some((w) => w.parent === b.m.g) ? b.stuck + dt : 0;
       b.control +=

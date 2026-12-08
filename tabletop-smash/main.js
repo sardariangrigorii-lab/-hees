@@ -1,3 +1,7 @@
+import { phoneLink } from "./phone-link.js";
+import { TableViews } from "./table-views.js";
+import { GAME_CONFIG } from "./studio-drive.js";
+import { telemetry, instruments } from "./cockpit.js";
 import { showDents } from "./damage.js";
 import { PostFX, wanted as wowWanted } from "./postfx.js"; // [ТЗ3 REN-01] ?wow=1
 import { DrivingCamera, views, paintRadar } from "./driving-camera.js";
@@ -121,6 +125,32 @@ function notice(s, sec = 1.6) {
   $("announce").textContent = s;
   noticeTill = gameTime + sec;
 }
+const personal = new TableViews(), phones = new Map(), invites = new Map();
+let hitStop=0, captureTick=0, nextPhoneState=0;
+const carKey = s=>s.toLowerCase().replaceAll(" ","_");
+const relay=phoneLink(m=>{
+  if(m.t==="offline"){for(const i of phones.keys())if(owners[i]==="phone")owners[i]=null;phones.clear();invites.clear();if(heat)renderSeats();return;}
+  if(!heat)return;
+  if(m.t==="invite"){invites.set(m.s-1,m.invite);renderSeats();return;}
+  if(m.t==="invitations"){invites.clear();for(const i of m.invitations)invites.set(i.s-1,i);renderSeats();return;}
+  const i=m.s-1;if(!heat.bots[i])return;
+  if(m.t==="join"){
+    if(owners[i]!==null && !["phone","keyboard"].includes(owners[i]) || phase!=="grid"&&!phones.has(i)){relay.send({t:"seat",s:m.s,error:"Это место уже занято"});return;}
+    phones.set(i,{name:m.name,b:0,x:0,y:0,at:0});claim(i,"phone");
+    relay.send({t:"seat",s:m.s,mode:phase==="grid"?"pick":"fight",car:carKey(heat.bots[i].stats.name)});return;
+  }
+  const pad=phones.get(i);if(!pad||owners[i]!=="phone")return;
+  if(m.t==="leave"){phones.delete(i);owners[i]=null;personal.choices[i]=0;renderSeats();return;}
+  if(m.t==="disconnect"){pad.x=pad.y=pad.b=0;pad.at=0;
+    setTimeout(()=>{if(heat && phones.get(i)===pad&&!pad.at){phones.delete(i);owners[i]=null;personal.choices[i]=0;relay.send({t:"release",s:i+1});renderSeats();}},10000);return;}
+  if(m.t==="pick" && phase==="grid"){const id=catalog.findIndex(c=>carKey(c.name)===m.m);if(id>=0)pickSeat(i,id-parties[i]);}
+  if(m.t==="ready"&&phase==="grid"){pad.ready=true;renderSeats();}
+  if(m.t==="in"){if((m.b&16)&&!(pad.b&16))personal.cycle(i);pad.x=m.x;pad.y=m.y;pad.b=m.b;pad.at=performance.now();}
+});
+function phoneMode(mode){
+  for(const i of phones.keys())relay.send({t:"seat",s:i+1,mode,car:carKey(heat.bots[i].stats.name),
+    win:heat.bots[i].live,score:totals.join(" — ")});
+}
 function select(i) {
   selected = i;
   $("rhinoVersion").hidden = i !== 2;
@@ -143,7 +173,7 @@ function select(i) {
     speed: format(stats.speed * paceFactors[Number($("pace").value)]),
     weapon: stats.weapon,
     skill: stats.skill,
-    modelNo: "Модель 0" + (i + 1) + " / 06",
+    modelNo: "Модель " + String(i+1).padStart(2,"0") + " / " + catalog.length,
   }))
     $(el).textContent = text;
   [...$("roster").children].forEach((b, j) =>
@@ -154,6 +184,7 @@ function select(i) {
     model = buildModel(i, classicRhino);
     studio.add(model.g);
     model.g.scale.setScalar(1.48);
+    if(i>=6&&!orbit){macroTilt=.49;macroYaw=.70;}
   }
 }
 function help() {
@@ -167,7 +198,7 @@ function help() {
 function configureSun(garage) {
   const x = garage ? 42 : 0,
     r = garage ? 3 : 14;
-  sun.position.set(x - (garage ? 3 : 7), garage ? 6 : 15, garage ? 4 : 8);
+  sun.position.set(x - (garage ? 3 : 7), garage ? 6 : 13, garage ? 4 : 8);
   sun.target.position.set(x, 0, 0);
   Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r });
   sun.shadow.camera.updateProjectionMatrix();
@@ -196,6 +227,7 @@ function layout(n) {
         ];
 }
 function titleOwner(s) {
+  if (owners[s] === "phone") return (phones.get(s)?.name || "Телефон")+(phones.get(s)?.ready?" ✓":"");
   return owners[s] === "keyboard"
     ? "Клавиши"
     : owners[s] === "touch"
@@ -252,7 +284,7 @@ function bindPad(pad, s) {
 }
 function pickSeat(s, step = 1) {
   if (phase !== "grid") return;
-  const next = (parties[s] + step + 6) % 6,
+  const next = (parties[s] + step + catalog.length) % catalog.length,
     other = parties.indexOf(next);
   if (other >= 0) parties[other] = parties[s];
   parties[s] = next;
@@ -306,7 +338,7 @@ function renderSeats() {
         ["boost", "T"],
         ["self", "Y"],
       ]) {
-        if (k === "self" && ![3, 5].includes(b.id)) continue;
+        if (k === "self" && ![3,5,6,8,9,11].includes(b.id)) continue;
         const bt = document.createElement("button");
         bt.className = "seatAction";
         bt.textContent = l;
@@ -340,6 +372,13 @@ function renderSeats() {
     }
     if (phase === "grid" && (mode === 1 || mode === 2))
       e.querySelector(".label strong").title = seatName(s);
+    if(phase==="grid" && invites.has(s) && (owners[s]==null||owners[s]==="keyboard")){
+      const a=document.createElement("a");a.href=invites.get(s).url;a.target="_blank";a.rel="noreferrer";a.className="seatQr";
+      const img=new Image();img.src=invites.get(s).qr;img.alt="Пульт P"+(s+1);a.append(img);e.append(a);
+    }
+    if(owners[s]!=null && phase==="live" && personal.mode!=="arena"){
+      const v=document.createElement("button");v.className="seatAction viewSeat";v.textContent="Вид";v.onclick=()=>personal.cycle(s);e.append(v);
+    }
     shelf.append(e);
     const mark = document.createElement("div");
     mark.className = "marker";
@@ -368,6 +407,7 @@ function hud() {
       v = b.body.linvel();
     return f.x * v.x + f.z * v.z < -0.5 ? "R" : "D" + b.gear;
   };
+  instruments($("combatInstruments"),focused,telemetry(focused,heat));
   $("dashGear").textContent = gearName(focused);
   $("dashSpeed").textContent = speedKmh(focused);
   $("dashRpm").style.transform = "scaleX(" + focused.rpm + ")";
@@ -405,6 +445,7 @@ function enter() {
   pIndexLock.clear();
   owners = Array(parties.length).fill(null);
   owners[0] = "keyboard";
+  personal.reset();phones.clear();invites.clear();relay.send({t:"match",n:parties.length});
   pads.clear();
   seatLayout = layout(parties.length);
   setView("chase");
@@ -445,7 +486,7 @@ function countdown() {
   sound.start();
   resetInput();
   $("announce").style.pointerEvents = "none";
-  phase = "count";
+  phase = "count";phoneMode("fight");
   for (const p of typeof navigator.getGamepads === "function" ? readPads() : [])
     pIndexLock.set(
       p.index,
@@ -456,9 +497,10 @@ function countdown() {
   pending = -1;
 }
 function newHeat(first) {
+  sound.stopFriction();
   if (heat) heat.dispose();
   effects.clear();
-  historyFX = [];
+  historyFX = []; hitStop=0;captureTick=0;
   reviewCursor = 0;
   lastSample = -1;
   poses = [];
@@ -473,6 +515,7 @@ function newHeat(first) {
       const burst = effects.event(kind, p, n, b, dir);
       sound.fx(kind, p, n, b, burst);
       if (phase === "live") rememberEffect(kind, p, n, b, dir);
+      if(phase==="live" && kind==="hit" && n>=GAME_CONFIG.hitStopSeverity)hitStop=GAME_CONFIG.hitStopTicks;
       if (kind === "break" || kind === "hit") {
         react(p, n);
         kickShake(p, n, lastCam); // [ТЗ3 BUG-10]
@@ -482,8 +525,10 @@ function newHeat(first) {
     result,
     paceFactors[Number($("pace").value)],
   );
+  heat.onScrape=(key,mode,p,n,d,b)=>{sound.friction(key,mode,p,n);if(mode!=="end"&&n>.3){effects.sparks.emit(p,d,n,true);if(phase==="live")rememberEffect("scrape",p,n,b,d);}};
   heat.onJolt = (bot, power) => {
     const pad = owners[bot.s];
+    if(pad==="phone")relay.send({t:"hap",s:bot.s+1,e:power>.5?"spinner_bite":"hit_taken"});
     if (typeof pad !== "number") return;
     try {
       navigator
@@ -576,6 +621,7 @@ function result(r) {
   coast = 0;
 }
 function resultPanel() {
+  phoneMode("result");
   phase = "result";
   const r = lastResult;
   let table =
@@ -634,6 +680,7 @@ function resultPanel() {
   );
 }
 function leave() {
+  relay.send({t:"match",n:0});personal.reset();phones.clear();invites.clear();
   broadcast.close();
   restorePose();
   hide();
@@ -643,7 +690,7 @@ function leave() {
     heat = null;
   }
   effects.clear();
-  sound.drive();
+  sound.drive();sound.stopFriction();
   phase = "garage";
   if (arena) arena.g.visible = false;
   studio.visible = true;
@@ -663,7 +710,7 @@ function pauseGame() {
   pausedFrom = phase;
   phase = "pause";
   resetInput();
-  sound.drive();
+  sound.drive();sound.stopFriction();
   // [ТЗ3 BUG-09/10/03] В паузе: громкость, звук, тряска камеры, окно зрителей и полный экран.
   modal(
     "За столом",
@@ -728,7 +775,7 @@ function readPads() {
           linkTill = performance.now() + 10000;
           phase = "linkwait";
           resetInput();
-          sound.drive();
+          sound.drive();sound.stopFriction();
         }
         lostPads.set(id, s);
       } else {
@@ -780,6 +827,7 @@ function readPads() {
       cur = p.buttons.map((b) => b.pressed);
     padButtons.set(p.index, cur);
     const s = pads.get(p.index);
+    if(s!==undefined&&phase==="live"&&cur[8]&&!old[8])personal.cycle(s);
     if (s !== undefined && phase === "grid") {
       if (cur[4] && !old[4]) pickSeat(s, -1);
       if (cur[5] && !old[5]) pickSeat(s, 1);
@@ -800,12 +848,13 @@ function controls() {
   const all = readPads();
   return owners.map((o, s) => {
     if (o == null) return null;
+    if (o === "phone") {const p=phones.get(s);if(!p||performance.now()-p.at>350)return {};return {...drivingInput(s,p.x,-p.y),a:!!(p.b&1),b:!!(p.b&2),boost:!!(p.b&4),self:!!(p.b&8)};}
     if (o === "touch") {
       const c = touches[s],
         angle = (-seatLayout[s][2] * Math.PI) / 180;
       const x = c.x * Math.cos(angle) - c.z * Math.sin(angle),
         z = c.x * Math.sin(angle) + c.z * Math.cos(angle);
-      return { ...c, ...drivingInput(s, x, z) };
+      return { ...c, ...drivingInput(s, personal.active(s)?c.x:x, personal.active(s)?c.z:z) };
     }
     if (o === "keyboard") {
       const has = (...k) => k.some((x) => keys.has(x));
@@ -846,6 +895,7 @@ function stateSnapshot() {
       q: b.rig.quaternion.clone(),
       live: b.live,
       visible: b.m.parts.map((p) => p.parent === b.m.g),
+      bends: b.m.parts.map(p=>p.buckle?[p.rotation.x,p.rotation.z]:null),
       rolls: b.m.wheels.map((w) => w.rotation.x),
       travel: b.m.wheels.map((w) => w.userData.compression ?? 0),
       rot: b.m.tools.map((x) => x.rotation.clone()),
@@ -896,6 +946,7 @@ function setPose(frame, next = frame, fraction = 0) {
       b,
       a.travel.map((v, j) => T.MathUtils.lerp(v, z.travel[j], fraction)),
     );
+    b.m.parts.forEach((part,j)=>{if(part.buckle && part.parent===b.m.g){const rot=a.bends[j]??[part.buckle.x,part.buckle.z],to=z.bends[j]??rot;part.rotation.x=T.MathUtils.lerp(rot[0],to[0],fraction);part.rotation.z=T.MathUtils.lerp(rot[1],to[1],fraction);}});
     b.m.tools.forEach((x, j) => {
       if (x.parent === b.m.g) x.rotation.copy(a.rot[j]);
     });
@@ -980,7 +1031,7 @@ function switchCamera(id) {
 }
 function drivingInput(s, x, z) {
   if (
-    heat.bots[s] === focusBot() &&
+    personal.active(s) || heat.bots[s] === focusBot() &&
     (liveCamera === "chase" || liveCamera === "hood")
   ) {
     const q = heat.bots[s].rig.quaternion,
@@ -1068,8 +1119,9 @@ function drawMarkers(cam) {
       (b === focusBot() && ["chase", "hood"].includes(liveCamera));
     tag.style.left = (v.x * 0.5 + 0.5) * w + "px";
     tag.style.top = (-v.y * 0.5 + 0.5) * h - 13 + "px";
+    tag.style.rotate=liveCamera==="table"?seatLayout[i][2]+"deg":"";
     tag.textContent =
-      b.flipped > 0 ? "↻ " + Math.ceil(3 - b.flipped) : "P" + (i + 1);
+      b.stats.invertible&&heat.pose(b).u.y<-.5?"P"+(i+1)+" ⇅":b.flipped > 0 ? "↻ " + Math.ceil(3 - b.flipped) : "P" + (i + 1);
   });
 }
 function simulate() {
@@ -1083,6 +1135,7 @@ function simulate() {
     const sec = Math.ceil(goAt - gameTime);
     if (sec <= 0) {
       phase = "live";
+      renderSeats();
       notice("Старт!", 0.7);
       sound.tone(720, 990, 0.26, 0.18);
     } else if (pending !== sec) {
@@ -1095,13 +1148,13 @@ function simulate() {
   if (phase === "live") {
     const input = controls();
     if (phase !== "live") return;
-    heat.step(input);
+    if(hitStop>0)hitStop--;else heat.step(input);
     for (const b of heat.bots) effects.traces(b);
-    const tick = Math.floor(heat.t * 15);
+    const tick = ++captureTick;
     if (tick !== lastSample) {
       lastSample = tick;
       poses.push(stateSnapshot());
-      if (poses.length > 75) poses.shift();
+      if (poses.length > 300) poses.shift();
     }
   } else if (phase === "settle" || phase === "result") {
     if (coast < 4.5 || phase === "settle") {
@@ -1120,16 +1173,16 @@ function simulate() {
     }
   } else if (phase === "replay") {
     review += dt * 0.67;
-    if (review >= (poses.length - 1) / 15) {
+    if (review >= (poses.length - 1) / 60) {
       endReview();
       return;
     }
-    const index = Math.min(poses.length - 1, Math.floor(review * 15)),
+    const index = Math.min(poses.length - 1, Math.floor(review * 60)),
       frame = poses[index];
     setPose(
       frame,
       poses[Math.min(index + 1, poses.length - 1)],
-      review * 15 - index,
+      review * 60 - index,
     );
     while (
       reviewCursor < historyFX.length &&
@@ -1201,10 +1254,16 @@ function frame(now, manual = false) {
     });
     arena.sectors.forEach((s) => {
       const t = gameTime - s.userData.react;
-      s.position.y =
-        t >= 0 && t < 1
-          ? Math.abs(Math.sin(t * 18)) * (1 - t) * 0.15 * s.userData.amp
-          : 0;
+      if(t<0||(!(t<1.2)&&!s.userData.moving))return;
+      s.userData.moving=t<1.2;
+      for(const row of s.children){
+        const rest=row.userData.rest;if(!rest)continue;
+        for(let i=0;i<row.count;i++){
+          const lag=(i*17%13)*.014, age=t-lag;
+          row.instanceMatrix.array[i*16+13]=rest[i]+(age>0&&age<1?Math.abs(Math.sin(age*(14+i%5)))*(1-age)*.13*s.userData.amp:0);
+        }
+        row.instanceMatrix.needsUpdate=true;
+      }
     });
     if (gameTime > noticeTill && $("announce").textContent)
       $("announce").textContent = "";
@@ -1264,6 +1323,8 @@ function frame(now, manual = false) {
   }
   if (postfx) postfx.render(scene, cam, now / 1000);
   else renderer.render(scene, cam);
+  if(heat && ["count","live","settle"].includes(phase)){personal.draw(renderer,scene,heat,owners,seatLayout,now);
+    if(phones.size&&now>=nextPhoneState){nextPhoneState=now+100;for(const i of phones.keys())relay.send({t:"st",s:i+1,...telemetry(heat.bots[i],heat)});}}
   if (saved) {
     cam.position.copy(saved);
     cam.updateMatrixWorld();
@@ -1273,7 +1334,7 @@ async function boot() {
   catalog.forEach((r, j) => {
     const b = document.createElement("button");
     b.className = "card";
-    b.innerHTML = "<small>0" + (j + 1) + '</small><img alt=""><b></b>';
+    b.innerHTML = "<small>" + String(j+1).padStart(2,"0") + '</small><img alt=""><b></b>';
     b.querySelector("img").src = r.image;
     b.querySelector("b").textContent = r.name;
     b.onclick = () => {
@@ -1303,7 +1364,7 @@ async function boot() {
     effects = new Effects(scene);
     configureSun(true);
     select(
-      new URLSearchParams(location.search).get("model") === "rhino" ? 2 : 0,
+      Math.max(0,catalog.findIndex(c=>c.name.toLowerCase().split(" ").includes(new URLSearchParams(location.search).get("model")))),
     );
     await init();
     $("loading").hidden = true;
@@ -1316,6 +1377,7 @@ async function boot() {
     console.error(e);
     return;
   }
+  $("tableLayout").onchange=e=>{personal.mode=e.target.value;};
   $("pace").onchange = () => select(selected);
   $("start").onclick = enter;
   $("help").onclick = help;

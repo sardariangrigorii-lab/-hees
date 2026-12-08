@@ -374,16 +374,36 @@ function makeModel(i, classic) {
     if (p.kind !== "frame") {
       bit(m, p.kind);
       if (p.kind === "tool" || p.kind === "rotor") tools.push(m);
-      const mount = add(
-        g,
-        new T.CylinderGeometry(0.034, 0.051, 0.035, 12),
-        steel,
-        m.position.x,
-        Math.max(0.038, m.position.y - 0.15),
-        m.position.z,
-      );
-      mount.castShadow = false;
     }
+  }
+  // [ТЗ3 BUG-01] Кронштейн ставится на раму: луч вниз от низа детали до корпуса-рамы.
+  // Раньше он ставился на y = max(0.038, y − 0.15) и у Viper, Mantis, Scarab висел в пустоте.
+  // Если под деталью нет рамы, кронштейн не нужен и не создаётся.
+  g.updateMatrixWorld(true);
+  const frames = panels.filter((m) => m.userData.shellKind === "frame");
+  const ray = new T.Raycaster();
+  for (const m of panels) {
+    if (m.userData.shellKind === "frame" || !frames.length) continue;
+    m.geometry.computeBoundingBox();
+    const box = m.geometry.boundingBox;
+    const bottom = m.position.y + box.min.y;
+    ray.set(V(m.position.x, bottom - 0.002, m.position.z), V(0, -1, 0));
+    ray.far = 0.45;
+    const hit = ray.intersectObjects(frames, false)[0];
+    if (!hit) continue;
+    const gap = bottom - hit.point.y;
+    if (gap < 0.006) continue; // деталь лежит прямо на раме — кронштейн не виден и не нужен
+    const height = Math.min(gap, 0.3);
+    const mount = add(
+      g,
+      new T.CylinderGeometry(0.03, 0.045, height, 12),
+      steel,
+      hit.point.x,
+      hit.point.y + height / 2,
+      hit.point.z,
+    );
+    mount.castShadow = false;
+    mount.userData.mountFor = m.userData.kind;
   }
   // Equipment mounted behind the removable shell remains visible after a side hit.
   for (const plate of parts.filter((p) => p.userData.kind === "armor")) {

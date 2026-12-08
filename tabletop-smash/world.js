@@ -946,10 +946,14 @@ export class Heat {
     }
     const rpmFloor = [0, 0.17, 0.39][b.gear - 1];
     const rpmCeiling = [0.34, 0.65, 1.05][b.gear - 1];
+    // [ТЗ3 BUG-06] В упоре (газ есть, скорости нет) мотор нагружен: обороты растут,
+    // а не стоят на холостых. b.stall читает только звук, на физику не влияет.
+    b.stall = b.pedal > 0.5 ? clamp((b.pedal - 0.5) * 2, 0, 1) * clamp(1 - Math.abs(forwardSpeed) / 0.8, 0, 1) : 0;
     const rpm =
       0.13 +
       0.67 * clamp((fraction - rpmFloor) / (rpmCeiling - rpmFloor), 0, 1) +
-      0.2 * b.pedal;
+      0.2 * b.pedal +
+      0.32 * b.stall;
     b.rpm += (rpm - b.rpm) * (1 - Math.exp(-dt * 12));
     const target =
       maxSpeed *

@@ -41,6 +41,7 @@ export class EngineAudio {
       }
       const load = b.pedal,
         rpm = b.rpm,
+        stall = b.stall || 0, // [ТЗ3 BUG-06] нагрузка привода в упоре
         shift = b.shift > 0;
       const weight = b.stats.mass;
       const velocity = b.body.linvel();
@@ -64,12 +65,12 @@ export class EngineAudio {
         0.05,
       );
       v.filter.frequency.setTargetAtTime(
-        580 + rpm * 2900 + load * 1400,
+        (580 + rpm * 2900 + load * 1400) * (1 - 0.45 * stall), // глухой низкий гул под нагрузкой
         t,
         0.065,
       );
       v.gain.gain.setTargetAtTime(
-        volume * (0.14 + 0.48 * load + 0.23 * rpm) * (shift ? 0.56 : 1),
+        volume * (0.14 + 0.48 * load + 0.23 * rpm + 0.3 * stall) * (shift ? 0.56 : 1),
         t,
         0.035,
       );
@@ -79,9 +80,9 @@ export class EngineAudio {
         0.045,
       );
       v.shaftGain.gain.setTargetAtTime(
-        volume * rpm * (0.011 + load * 0.036),
+        volume * rpm * (0.011 + load * 0.036 + stall * 0.05),
         t,
-        0.07,
+        stall > 0 ? 0.04 : 0.07,
       );
     });
   }

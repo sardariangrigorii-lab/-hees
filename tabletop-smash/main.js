@@ -1,4 +1,5 @@
 import { showDents } from "./damage.js";
+import { PostFX, wanted as wowWanted } from "./postfx.js"; // [ТЗ3 REN-01] ?wow=1
 import { DrivingCamera, views, paintRadar } from "./driving-camera.js";
 import * as T from "three";
 import { catalog, buildModel } from "./models.js";
@@ -39,7 +40,33 @@ let renderer,
   goAt = 0,
   liveCamera = "chase";
 const driverCamera = new DrivingCamera();
-let lastRadar = 0;
+let postfx = null;
+let lastRadar = 0,
+  lastCam = null;
+// [ТЗ3 BUG-10 / CAM-02] Пружинная тряска камеры: демпфированный осциллятор 18 Гц, ζ = 0,35.
+// Только картинка: в симуляцию не пишет, детерминизм не затрагивает.
+const shake = { x: 0, y: 0, vx: 0, vy: 0, on: true, last: -9 };
+try {
+  shake.on = localStorage.getItem("tts_shake") !== "0";
+} catch (e) {}
+function kickShake(p, n, cam) {
+  if (!shake.on || n < 0.8) return;
+  const now = performance.now() / 1000;
+  const amp = Math.min(0.06, 0.018 * n) * (now - shake.last < 0.9 ? 0.45 : 1);
+  shake.last = now;
+  const a = Math.atan2(p.z - (cam?.position.z || 0), p.x - (cam?.position.x || 0));
+  shake.vx += Math.cos(a) * amp * 60;
+  shake.vy += amp * 45;
+}
+function stepShake(d) {
+  const w = 2 * Math.PI * 18,
+    z = 0.35;
+  for (const k of ["x", "y"]) {
+    const v = "v" + k;
+    shake[v] += (-w * w * shake[k] - 2 * z * w * shake[v]) * d;
+    shake[k] += shake[v] * d;
+  }
+}
 let classicRhino = false;
 let macroYaw = 0.48,
   macroTilt = 0.85,
@@ -78,6 +105,14 @@ function modal(tag, title, body, acts) {
   buttons(acts);
   $("overlay").hidden = false;
   $("actions").querySelector("button")?.focus({ preventScroll: true });
+}
+function syncMuteButtons() {
+  $("sound").textContent = sound.muted ? "Звук выкл." : "Звук вкл.";
+  const f = $("fightMute");
+  if (f) {
+    f.textContent = sound.muted ? "🔇" : "🔊";
+    f.setAttribute("aria-label", sound.muted ? "Включить звук" : "Выключить звук");
+  }
 }
 function hide() {
   $("overlay").hidden = true;
@@ -438,7 +473,10 @@ function newHeat(first) {
       const burst = effects.event(kind, p, n, b, dir);
       sound.fx(kind, p, n, b, burst);
       if (phase === "live") rememberEffect(kind, p, n, b, dir);
-      if (kind === "break" || kind === "hit") react(p, n);
+      if (kind === "break" || kind === "hit") {
+        react(p, n);
+        kickShake(p, n, lastCam); // [ТЗ3 BUG-10]
+      }
     },
     outcome,
     result,
@@ -626,10 +664,39 @@ function pauseGame() {
   phase = "pause";
   resetInput();
   sound.drive();
-  modal("За столом", "Пауза", "<p>Места и положение машин сохранены.</p>", [
-    ["Продолжить", resume, true],
-    ["В ангар", leave],
-  ]);
+  // [ТЗ3 BUG-09/10/03] В паузе: громкость, звук, тряска камеры, окно зрителей и полный экран.
+  modal(
+    "За столом",
+    "Пауза",
+    `<p>Места и положение машин сохранены.</p>
+     <div class="pauseOpts">
+       <label>Громкость <input type="range" id="pVol" min="0" max="100" value="${Math.round(sound.volume * 100)}"></label>
+       <label><input type="checkbox" id="pMute" ${sound.muted ? "checked" : ""}> Без звука</label>
+       <label><input type="checkbox" id="pShake" ${shake.on ? "checked" : ""}> Тряска камеры</label>
+       <div class="pauseRow"><button class="minor" id="pCast">Зрителям ↗</button><button class="minor" id="pFull">Экран ⛶</button></div>
+     </div>`,
+    [
+      ["Продолжить", resume, true],
+      ["В ангар", leave],
+    ],
+  );
+  $("pVol").oninput = (e) => {
+    sound.start();
+    sound.setVolume(e.target.value / 100);
+  };
+  $("pMute").onchange = (e) => {
+    sound.start();
+    sound.mute(e.target.checked);
+    syncMuteButtons();
+  };
+  $("pShake").onchange = (e) => {
+    shake.on = e.target.checked;
+    try {
+      localStorage.setItem("tts_shake", shake.on ? "1" : "0");
+    } catch (err) {}
+  };
+  $("pCast").onclick = () => $("cast").click();
+  $("pFull").onclick = () => $("full").click();
 }
 function resume() {
   hide();
@@ -1155,6 +1222,7 @@ function frame(now, manual = false) {
   $("places").hidden = !singleView;
   if (!singleView) document.body.classList.remove("showPlaces");
   const cam = camera(delta);
+  lastCam = cam;
   if (heat && gameTime > nextMotor) {
     sound.drive(
       phase === "live" || phase === "settle" ? heat.bots : [],
@@ -1182,7 +1250,24 @@ function frame(now, manual = false) {
       $("announce").textContent,
     );
   }
-  renderer.render(scene, cam);
+  // [ТЗ3 BUG-10] Смещение тряски только на время отрисовки кадра, затем позиция возвращается.
+  stepShake(Math.min(0.05, delta || 0));
+  const shook = shake.on && phase !== "replay" && (Math.abs(shake.x) + Math.abs(shake.y) > 1e-4);
+  const saved = shook ? cam.position.clone() : null;
+  if (shook) {
+    cam.updateMatrixWorld();
+    const e = cam.matrixWorld.elements;
+    cam.position.x += e[0] * shake.x + e[4] * shake.y;
+    cam.position.y += e[1] * shake.x + e[5] * shake.y;
+    cam.position.z += e[2] * shake.x + e[6] * shake.y;
+    cam.updateMatrixWorld();
+  }
+  if (postfx) postfx.render(scene, cam, now / 1000);
+  else renderer.render(scene, cam);
+  if (saved) {
+    cam.position.copy(saved);
+    cam.updateMatrixWorld();
+  }
 }
 async function boot() {
   catalog.forEach((r, j) => {
@@ -1210,6 +1295,7 @@ async function boot() {
     renderer.shadowMap.type = T.PCFSoftShadowMap;
     renderer.toneMapping = T.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.1;
+    if (wowWanted()) postfx = new PostFX(renderer); // [ТЗ3 REN-01] «вау-слой», см. postfx.js
     const env = buildScene(renderer);
     scene = env.scene;
     studio = env.garage;
@@ -1236,8 +1322,15 @@ async function boot() {
   $("sound").onclick = () => {
     sound.start();
     sound.mute(!sound.muted);
-    $("sound").textContent = sound.muted ? "Звук выкл." : "Звук вкл.";
+    syncMuteButtons();
   };
+  // [ТЗ3 BUG-09] Кнопка звука в бою.
+  $("fightMute").onclick = () => {
+    sound.start();
+    sound.mute(!sound.muted);
+    syncMuteButtons();
+  };
+  syncMuteButtons();
   $("cast").onclick = () => {
     if (!broadcast.open())
       notice("Разрешите отдельное окно для зрительского экрана");
@@ -1386,9 +1479,11 @@ async function boot() {
         for (let i = 0; i < n; i++) frame(last + ms, true);
       },
       get camera() {
-        return liveCamera === "top" || liveCamera === "table"
-          ? driverCamera.ortho
-          : driverCamera.cam;
+        return liveCamera === "table"
+          ? driverCamera.overhead // [ТЗ3 TBL-02]
+          : liveCamera === "top"
+            ? driverCamera.ortho
+            : driverCamera.cam;
       },
       snapshot: stateSnapshot,
     };

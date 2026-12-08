@@ -8,10 +8,14 @@ export const views = [
 ];
 const V = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
 const clamp = T.MathUtils.clamp;
+export const TABLE_FOV = 28; // [ТЗ3 TBL-02] градусы по вертикали, допустимо 25–35
 export class DrivingCamera {
   constructor() {
     this.cam = new T.PerspectiveCamera(44, 1, 0.028, 150);
     this.ortho = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 120);
+    // [ТЗ3 TBL-02] Общий стол: перспективная камера строго сверху с узким объективом.
+    // Ортографическая камера делала вид плоским; узкая перспектива показывает борта машин у края.
+    this.overhead = new T.PerspectiveCamera(TABLE_FOV, 1, 1, 200);
     this.pos = V();
     this.aim = V();
     this.yaw = 0;
@@ -83,8 +87,28 @@ export class DrivingCamera {
         } else half = (heat.baseR + 1.05) / Math.min(1, aspect);
       }
       aim.y = 0.15;
-      this.aim.lerp(aim, blend(cut ? 20 : 13));
-      this.half = T.MathUtils.lerp(this.half, half, blend(12));
+      if (mode === "table") {
+        // [ТЗ3 TBL-02] Центр кадра почти над центром стола, чтобы дальние игроки не теряли своих.
+        aim.x = clamp(aim.x, -heat.baseR * 0.2, heat.baseR * 0.2);
+        aim.z = clamp(aim.z, -heat.baseR * 0.2, heat.baseR * 0.2);
+        half *= 1.08; // запас: в перспективе крыши у края кадра выглядят крупнее
+      }
+      this.aim.lerp(aim, blend(cut ? 20 : mode === "table" ? 4 : 13));
+      // [ТЗ3 TBL-02] На столе высота камеры меняется плавно (без рывков масштаба).
+      this.half = T.MathUtils.lerp(this.half, half, blend(mode === "table" ? 2.5 : 12));
+      if (mode === "table") {
+        const c = this.overhead;
+        c.aspect = aspect;
+        c.fov = TABLE_FOV;
+        const h = this.half / Math.tan(T.MathUtils.degToRad(TABLE_FOV / 2));
+        c.near = Math.max(0.5, h * 0.4);
+        c.far = h + 40;
+        c.position.set(this.aim.x, this.aim.y + h, this.aim.z);
+        c.up.set(0, 0, -1);
+        c.lookAt(this.aim);
+        c.updateProjectionMatrix();
+        return c;
+      }
       const c = this.ortho;
       c.left = -aspect * this.half;
       c.right = -c.left;
@@ -101,8 +125,9 @@ export class DrivingCamera {
     c.aspect = aspect;
     c.fov = hood ? 71 : 46;
     c.updateProjectionMatrix();
+    // [ТЗ3 BUG-02] Точка «с капота» — впереди центра масс, у носа (было −0.5 м, т.е. позади центра).
     const back = hood
-      ? -0.5 - 2.25 * this.recovery
+      ? 0.22 * (focus.m?.length || 1.6) - 2.1 * this.recovery
       : (-2.67 - 0.58 * this.recovery) / Math.min(1, aspect * 1.12);
     const target = p
       .clone()
@@ -120,7 +145,7 @@ export class DrivingCamera {
     desired.y =
       p.y +
       (hood
-        ? (focus.roofHeight || 0.4) + 0.16 + this.recovery * 0.96
+        ? (focus.roofHeight || 0.4) * 0.82 + 0.07 + this.recovery * 0.96 // [ТЗ3 BUG-02] высота капота
         : 1.33 + this.recovery * 0.24);
     if (crossing) {
       const centre = crossing.exitPoint,
@@ -192,7 +217,10 @@ export function paintRadar(canvas, heat, focus, cam) {
     center = n / 2,
     ring = center * 0.83;
   const heading = cam.getWorldDirection(V());
-  const yaw = cam.isOrthographicCamera ? 0 : Math.atan2(-heading.x, -heading.z);
+  const yaw =
+    cam.isOrthographicCamera || Math.abs(heading.y) > 0.98
+      ? 0 // вид строго сверху (ортографический или TBL-02)
+      : Math.atan2(-heading.x, -heading.z);
   g.clearRect(0, 0, n, n);
   g.save();
   g.translate(center, center);

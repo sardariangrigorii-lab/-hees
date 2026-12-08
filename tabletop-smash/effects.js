@@ -243,8 +243,9 @@ export class Effects {
       return;
     }
     const impact = kind === "hit";
-    if (impact && power > 0.58)
-      this.scatterChips(p, dir, power, b?.stats.color);
+    // [ТЗ3 BUG-08] Отрыв детали тоже разбрасывает болты и сколы (раньше только удар).
+    if ((impact && power > 0.58) || kind === "break")
+      this.scatterChips(p, dir, Math.max(power, kind === "break" ? 0.9 : 0), b?.stats.color);
     const hotMetal = impact || kind === "cut" || kind === "break";
     if (hotMetal && !impact) this.sparks.emit(p, dir, power);
     const n = hotMetal
@@ -324,7 +325,8 @@ export class Effects {
         }
       }
     }
-    if (kind === "servo" || kind === "boost") {
+    // [ТЗ3 BUG-08] Было мёртвое условие: "break" проверялся внутри servo||boost. Теперь дым при отрыве есть.
+    if (kind === "servo" || kind === "boost" || kind === "break") {
       for (let j = 0; j < (kind === "break" ? 8 : 2); j++) {
         const k = this.smNext++ % this.smN,
           o = k * 3;
@@ -432,13 +434,41 @@ export class Effects {
 export class Sound {
   constructor() {
     this.muted = false;
+    // [ТЗ3 BUG-09] Общая громкость 0..1, хранится между запусками.
+    this.volume = 1;
+    try {
+      const v = parseFloat(localStorage.getItem("tts_volume"));
+      if (v >= 0 && v <= 1) this.volume = v;
+      this.muted = localStorage.getItem("tts_muted") === "1";
+    } catch (e) {}
+  }
+  level() {
+    return this.muted ? 0 : 0.43 * this.volume;
+  }
+  setVolume(v) {
+    this.volume = Math.max(0, Math.min(1, v));
+    try {
+      localStorage.setItem("tts_volume", String(this.volume));
+    } catch (e) {}
+    if (this.ctx)
+      this.bus.gain.setTargetAtTime(this.level(), this.ctx.currentTime, 0.04);
+  }
+  // [ТЗ3 BUG-05] Панорама от камеры: проекция «камера → точка» на правый вектор камеры.
+  panOf(p) {
+    const c = this.camera;
+    if (!c) return Math.min(0.85, Math.max(-0.85, p.x * 0.09));
+    const e = c.matrixWorld.elements;
+    const dx = p.x - e[12],
+      dz = p.z - e[14];
+    const side = dx * e[0] + dz * e[2];
+    return Math.min(0.85, Math.max(-0.85, side * 0.18));
   }
   start() {
     if (!this.ctx) {
       this.ctx = new (window.AudioContext || window.webkitAudioContext)();
       const c = this.ctx;
       this.bus = c.createGain();
-      this.bus.gain.value = 0.43;
+      this.bus.gain.value = this.level();
       const comp = c.createDynamicsCompressor();
       this.bus.connect(comp).connect(c.destination);
       this.noise = c.createBuffer(1, c.sampleRate, c.sampleRate);
@@ -451,8 +481,11 @@ export class Sound {
   }
   mute(v) {
     this.muted = v;
+    try {
+      localStorage.setItem("tts_muted", v ? "1" : "0");
+    } catch (e) {}
     if (this.ctx)
-      this.bus.gain.setTargetAtTime(v ? 0 : 0.43, this.ctx.currentTime, 0.04);
+      this.bus.gain.setTargetAtTime(this.level(), this.ctx.currentTime, 0.04);
   }
   tone(freq, end, duration, vol, type = "sine", pan = 0) {
     if (!this.ctx || this.muted) return;
@@ -492,7 +525,7 @@ export class Sound {
     o.stop(t + dur + 0.02);
   }
   fx(kind, p, n, b, burst = false) {
-    const pan = Math.min(0.85, Math.max(-0.85, p.x * 0.09));
+    const pan = this.panOf(p); // [ТЗ3 BUG-05] было p.x * 0.09 — без учёта поворота камеры
     if (burst) {
       this.tone(113, 34, 0.43, 0.65, "sine", pan);
       this.noiseAt(310, 0.46, 0.78, pan, 0.5);
@@ -534,6 +567,7 @@ export class Sound {
     this.tone(1850, 1550, 0.45, 0.04, "sine", pan);
   }
   drive(bots = [], focus, camera) {
+    this.camera = camera; // [ТЗ3 BUG-05] нужна для панорамы ударов
     this.engines?.update(bots, focus, camera);
   }
 }

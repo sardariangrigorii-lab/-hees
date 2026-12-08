@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#121418">
+<title>Tabletop Smash — пульт</title>
+<!--
+  Tabletop Smash — пульт на телефоне (прототип по ТЗ v3.1, раздел 18, TBL-05…08).
+  Без сервера работает в демо-режиме. С сервером: controller.html?ws=wss://host/ws&t=TABLE&s=3&k=TOKEN
+  Места для перерисовки отмечены  /* DESIGN: ... */ . Размеры зон касания и логику не менять.
+-->
+<style>
+  :root{
+    --bg:#121418; --panel:#1b1e24; --line:#2c3038; --text:#eceae6; --mute:#8d929c;
+    --seat:#2E7DD7;            /* цвет места, задаётся из JS */
+    --accent:#E2701C;
+    --safe-l:env(safe-area-inset-left,0px); --safe-r:env(safe-area-inset-right,0px);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;overscroll-behavior:none;touch-action:none}
+  .screen{position:fixed;inset:0;display:none;padding:12px calc(14px + var(--safe-r)) 12px calc(14px + var(--safe-l))}
+  .screen.on{display:flex}
+  h1{font-size:20px;margin:0 0 6px} p{margin:0 0 10px;color:var(--mute);font-size:14px}
+  button{font:inherit;color:inherit;border:0;background:none}
+  .btn{background:var(--seat);color:#fff;font-weight:700;border-radius:12px;padding:14px 22px;font-size:17px}
+  .btn.ghost{background:var(--panel);border:1px solid var(--line)}
+  input[type=text]{font:inherit;font-size:17px;padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--text);width:100%;-webkit-user-select:text;user-select:text}
+
+  /* ---------- Вход ---------- */
+  #join{flex-direction:column;justify-content:center;align-items:center;gap:14px;text-align:center}
+  #join .seats{display:grid;grid-template-columns:repeat(6,48px);gap:8px}
+  #join .seats button{height:48px;border-radius:10px;font-weight:800;font-size:18px;color:#fff;opacity:.9}
+  #join .seats button.sel{outline:3px solid #fff;opacity:1}
+  #join .seats button.busy{opacity:.25}
+  #join .row{display:flex;gap:10px;width:min(420px,90vw)}
+
+  /* ---------- Выбор машины ---------- */
+  #pick{flex-direction:column;gap:10px}
+  #pick .list{flex:1;display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;touch-action:pan-x;padding-bottom:4px}
+  .card{flex:0 0 200px;scroll-snap-align:start;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:6px}
+  .card.sel{border-color:var(--seat);box-shadow:0 0 0 2px var(--seat) inset}
+  .card .art{flex:1;min-height:70px;border-radius:10px;background:linear-gradient(135deg,#2a2e36,#1a1c21);display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--mute)} /* DESIGN: 3D-превью / арт машины */
+  .card b{font-size:15px} .card small{color:var(--mute);font-size:12px}
+  #pick .bar{display:flex;justify-content:space-between;align-items:center}
+
+  /* ---------- Бой ---------- */
+  #fight{padding:0}
+  #top{position:absolute;left:calc(10px + var(--safe-l));right:calc(10px + var(--safe-r));top:8px;height:44px;display:flex;align-items:center;gap:10px;z-index:3;pointer-events:none}
+  #seatBadge{pointer-events:auto;min-width:44px;height:44px;border-radius:12px;background:var(--seat);display:flex;align-items:center;justify-content:center;font-weight:900;font-size:20px;color:#fff;position:relative}
+  #seatBadge .hold{position:absolute;inset:0;border-radius:12px;background:conic-gradient(rgba(255,255,255,.5) var(--p,0%),transparent 0)}
+  #who{display:flex;flex-direction:column;line-height:1.15;min-width:0}
+  #who b{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} #who small{font-size:12px;color:var(--mute)}
+  .meter{width:74px;height:8px;border-radius:4px;background:#2a2d33;overflow:hidden}
+  .meter i{display:block;height:100%;width:0%;background:linear-gradient(90deg,#f0b340,#e0461c);transition:width .1s}
+  .meter.res i{background:#9fd0ff}
+  .lbl{font-size:10px;color:var(--mute);margin-bottom:2px}
+  #parts{display:grid;grid-template-columns:repeat(3,10px);gap:3px} /* DESIGN: заменить на силуэт машины вид сверху */
+  #parts span{width:10px;height:10px;border-radius:3px;background:#3fb46b}
+  #ping{width:10px;height:10px;border-radius:50%;background:#3fb46b;margin-left:auto}
+  #viewBtn{pointer-events:auto;height:40px;padding:0 12px;border-radius:10px;background:var(--panel);border:1px solid var(--line);font-size:13px;font-weight:700}
+  #stickZone{position:absolute;left:0;top:56px;bottom:0;width:50%;z-index:1}
+  #stickBase{position:absolute;width:120px;height:120px;margin:-60px 0 0 -60px;border-radius:50%;border:2px solid rgba(255,255,255,.18);background:radial-gradient(circle,rgba(255,255,255,.06),rgba(255,255,255,.02));display:none;pointer-events:none} /* DESIGN */
+  #stickKnob{position:absolute;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;background:var(--seat);box-shadow:0 4px 14px rgba(0,0,0,.5);display:none;pointer-events:none} /* DESIGN */
+  #stickHint{position:absolute;left:18%;top:55%;transform:translate(-50%,-50%);color:var(--mute);font-size:13px;text-align:center;pointer-events:none}
+  #btnZone{position:absolute;right:0;top:56px;bottom:0;width:50%;z-index:2}
+  .pad{position:absolute;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:900;color:#fff;background:#2a2e36;border:2px solid rgba(255,255,255,.12);box-shadow:0 6px 16px rgba(0,0,0,.45);transition:transform .05s} /* DESIGN: иконки оружия по машине */
+  .pad.down{transform:scale(.92);filter:brightness(1.35)}
+  .pad .cd{position:absolute;inset:-2px;border-radius:50%;background:conic-gradient(rgba(0,0,0,.55) var(--cd,0%),transparent 0);pointer-events:none}
+  .pad small{position:absolute;bottom:-18px;font-size:11px;color:var(--mute);font-weight:600;white-space:nowrap}
+  #bA{width:84px;height:84px;right:calc(34px + var(--safe-r));bottom:46px;background:var(--accent);font-size:26px}
+  #bB{width:64px;height:64px;right:calc(132px + var(--safe-r));bottom:112px;font-size:22px}
+  #bT{width:64px;height:64px;right:calc(132px + var(--safe-r));bottom:22px;font-size:15px}
+  #bT .pips{position:absolute;top:6px;display:flex;gap:4px} #bT .pips i{width:8px;height:8px;border-radius:50%;background:#ffd26a} #bT .pips i.off{background:#444}
+  #bY{width:56px;height:56px;right:calc(50px + var(--safe-r));bottom:160px;font-size:18px;background:#3b6ea8;display:none}
+  #bY.show{display:flex;animation:pulse 1s infinite}
+  @keyframes pulse{50%{box-shadow:0 0 0 10px rgba(59,110,168,.25)}}
+  #edge{position:absolute;inset:0;border:6px solid #d22;opacity:0;pointer-events:none;z-index:4;transition:opacity .15s}
+  #toast{position:absolute;left:50%;top:64px;transform:translateX(-50%);background:rgba(0,0,0,.78);padding:8px 14px;border-radius:10px;font-size:14px;font-weight:700;opacity:0;transition:opacity .2s;z-index:5;pointer-events:none}
+  #flipBar{position:absolute;left:50%;top:110px;transform:translateX(-50%);font-size:30px;font-weight:900;color:#ffb24a;display:none;z-index:5;pointer-events:none}
+  #menu{position:fixed;inset:0;background:rgba(0,0,0,.7);display:none;align-items:center;justify-content:center;z-index:10}
+  #menu.on{display:flex}
+  #menu .box{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:10px;min-width:260px}
+  #menu label{display:flex;justify-content:space-between;align-items:center;gap:20px;font-size:15px}
+  #result{flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center}
+  #result h1{font-size:32px}
+  #rotate{position:fixed;inset:0;background:var(--bg);display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;z-index:20;font-size:16px}
+  @media (orientation:portrait){ body.playing #rotate{display:flex} }
+  .lefty #stickZone{left:auto;right:0} .lefty #btnZone{right:auto;left:0}
+  .lefty #bA{right:auto;left:calc(34px + var(--safe-l))} .lefty #bB,.lefty #bT{right:auto;left:calc(132px + var(--safe-l))} .lefty #bY{right:auto;left:calc(50px + var(--safe-l))}
+  .lefty #stickHint{left:82%}
+  #iosHaptic{position:fixed;left:-100px;top:-100px;opacity:0;pointer-events:none}
+</style>
+</head>
+<body>
+
+<!-- Скрытый переключатель для тактильных «тиков» на iPhone (Safari 18+) -->
+<label id="iosHaptic"><input type="checkbox" switch id="iosHapticInput"></label>
+
+<section id="join" class="screen">
+  <h1>Tabletop Smash</h1>
+  <p id="joinSub">Выбери место за столом и введи имя</p>
+  <div class="seats" id="seatPick"></div>
+  <div class="row"><input type="text" id="nameIn" maxlength="14" placeholder="Имя"><button class="btn" id="joinBtn">Сесть</button></div>
+  <p id="joinErr" style="color:#ff7a6a;min-height:18px"></p>
+</section>
+
+<section id="pick" class="screen">
+  <div class="bar"><div><h1>Выбери машину</h1><p style="margin:0" id="pickTimer">20 с</p></div><button class="btn" id="readyBtn">Готов</button></div>
+  <div class="list" id="cars"></div>
+</section>
+
+<section id="fight" class="screen">
+  <div id="top">
+    <div id="seatBadge"><span id="seatNum">3</span><div class="hold"></div></div>
+    <div id="who"><b id="whoName">Игрок</b><small id="whoCar">Iron Jackal</small></div>
+    <div id="parts"></div>
+    <div><div class="lbl">Нагрев</div><div class="meter"><i id="heat"></i></div></div>
+    <div><div class="lbl" id="resLbl">Оружие</div><div class="meter res"><i id="res"></i></div></div>
+    <div id="ping"></div>
+    <button id="viewBtn">Вид: выкл</button>
+  </div>
+  <div id="stickZone"><div id="stickHint">Палец сюда —<br>руль и газ</div><div id="stickBase"></div><div id="stickKnob"></div></div>
+  <div id="btnZone">
+    <div class="pad" id="bA" data-b="1">A<div class="cd"></div><small id="lblA">Оружие</small></div>
+    <div class="pad" id="bB" data-b="2">B<div class="cd" id="cdB"></div><small id="lblB">Умение</small></div>
+    <div class="pad" id="bT" data-b="4"><div class="pips"><i></i><i></i><i></i></div>T<small>Турбо</small></div>
+    <div class="pad" id="bY" data-b="8">Y<small>Встать</small></div>
+  </div>
+  <div id="edge"></div><div id="toast"></div><div id="flipBar"></div>
+</section>
+
+<section id="result" class="screen">
+  <h1 id="resTitle">Победа!</h1><p id="resSub">Счёт 2:1</p>
+  <button class="btn" id="againBtn">Дальше</button>
+</section>
+
+<div id="menu"><div class="box">
+  <b>Пульт</b>
+  <label>Вибрация <input type="checkbox" id="optVib" checked></label>
+  <label>Раскладка для левши <input type="checkbox" id="optLefty"></label>
+  <button class="btn ghost" id="menuClose">Закрыть</button>
+  <button class="btn" style="background:#a33" id="leaveBtn">Выйти из-за стола</button>
+</div></div>
+
+<div id="rotate"><div style="font-size:44px">⟲</div>Поверни телефон горизонтально</div>
+
+<script>
+"use strict";
+/* ================== Данные ================== */
+const SEAT_COLORS = ["#2E7DD7","#E2701C","#3FB46B","#C9407A","#E8C33A","#8A63D2"]; // места 1..6
+const CARS = [
+  ["iron_jackal","Iron Jackal","Клин 6×6","Клин","Упор","Тяга"],
+  ["glass_viper","Glass Viper","Скоростной таран","Нос","Уклон","—"],
+  ["cinder_rhino","Cinder Rhino","Отвал + огнемёт","Огонь","Выброс","Топливо"],
+  ["volt_mantis","Volt Mantis","Захват","Лапы","Разряд","—"],
+  ["crimson_scarab","Crimson Scarab","Верхний ротор","Ротор","Тормоз","Обороты"],
+  ["frost_bull","Frost Bull","Флиппер рогами","Рога","Крио","Баллон"],
+  ["brass_halberd","Brass Halberd","Вертикальный диск","Диск","Форсаж","Обороты"],
+  ["granite_drum","Granite Drum","Барабан","Барабан","Прыжок","Обороты"],
+  ["raven_axe","Raven Axe","Топор","Топор","Якорь","Баллон"],
+  ["atlas_lift","Atlas Lift","Подъёмник","Рычаг","Прижим","—"],
+  ["ash_undertow","Ash Undertow","Подрезатель","Брус","Реверс","Обороты"],
+  ["slate_vise","Slate Vise","Крушитель","Клык","Гидроудар","Давление"]
+];
+const SELF_RIGHT = new Set(["volt_mantis","frost_bull","brass_halberd","raven_axe","atlas_lift","slate_vise"]);
+const VIEWS = [["off","выкл"],["cab","кабина"],["chase","сзади-сбоку"]];
+
+const qs = new URLSearchParams(location.search);
+const S = { seat: +qs.get("s") || 0, table: qs.get("t") || "demo", key: qs.get("k") || "", name: "", car: null,
+            view: 0, vib: true, mode: "join", buttons: 0, x: 0, y: 0, seq: 0, lastSent: "", turbo: 3 };
+const $ = id => document.getElementById(id);
+const store = { get(k,d){ try{ const v = localStorage.getItem("tts_"+k); return v===null?d:JSON.parse(v);}catch(e){return d;} },
+                set(k,v){ try{ localStorage.setItem("tts_"+k, JSON.stringify(v)); }catch(e){} } };
+
+/* ================== Вибрация (TBL-07) ================== */
+const Haptics = (() => {
+  const canVibrate = typeof navigator.vibrate === "function";
+  const iosInput = $("iosHapticInput"), iosLabel = $("iosHaptic");
+  const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const PAT = { // Android: мс вибрация/пауза ... ; ticks — для iPhone
+    tap:[[12],1], hit_dealt:[[35],1], hit_taken:[[60,30,25],2], spinner_bite:[[120,40,60,40,30],3],
+    part_lost:[[40,30,40],2], wheel_lost:[[200],4], edge:[[20],1], flip_tick:[[80],1],
+    point_won:[[90,60,90,60,90],3], point_lost:[[300],1], turbo:[[25,20,25],1], parry:[[15],1], mode:[[30,40,30],2]
+  };
+  let last = 0;
+  function iosTick(){ try{ iosLabel.click(); }catch(e){} }
+  function play(name, force){
+    if (!S.vib) return;
+    const p = PAT[name]; if (!p) return;
+    const now = performance.now();
+    if (!force && now - last < 120) return;      // не чаще одного узора в 120 мс
+    last = now;
+    if (canVibrate) { if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return; try { navigator.vibrate(p[0]); } catch(e){} return; }
+    if (isIOS) { for (let i = 0; i < p[1]; i++) setTimeout(iosTick, i * 70); }
+  }
+  return { play, kind: canVibrate ? "android" : (isIOS ? "ios" : "none") };
+})();
+
+/* ================== Связь (TBL-08) ================== */
+const Net = (() => {
+  const url = qs.get("ws");
+  let ws = null, backoff = 500, pingT = 0;
+  const handlers = {};
+  function on(t, fn){ handlers[t] = fn; }
+  function emit(msg){ const h = handlers[msg.t]; if (h) h(msg); }
+  function send(obj){
+    if (url) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
+    else Demo.recv(obj);
+  }
+  function connect(){
+    if (!url) { setPing(8); return; }
+    ws = new WebSocket(url);
+    ws.onopen = () => { backoff = 500; if (S.seat) send({t:"join", s:S.seat, k:S.key, name:S.name}); };
+    ws.onmessage = ev => { let m; try{ m = JSON.parse(ev.data); }catch(e){ return; }
+      if (m.t === "pong") setPing(performance.now() - m.c); else emit(m); };
+    ws.onclose = () => { setPing(999); setTimeout(connect, backoff); backoff = Math.min(backoff * 2, 4000); };
+  }
+  function setPing(ms){ $("ping").style.background = ms < 60 ? "#3fb46b" : ms < 120 ? "#e8c33a" : "#d24a3a"; }
+  setInterval(() => { if (url && ws && ws.readyState === 1) ws.send(JSON.stringify({t:"ping", c:performance.now()})); }, 2000);
+  return { on, emit, send, connect, demo: !url };
+})();
+
+/* ================== Демо без сервера ================== */
+const Demo = (() => {
+  let st = { hp:[100,100,100,100,100,100], heat:0, turbo:3, cdB:0, res:1, flip:0, edge:false }, timer = null, t = 0;
+  function recv(m){
+    if (m.t === "join") setTimeout(() => Net.emit({t:"seat", s:m.s, color:SEAT_COLORS[m.s-1], mode:"pick"}), 250);
+    if (m.t === "ready") setTimeout(() => { Net.emit({t:"seat", s:S.seat, color:SEAT_COLORS[S.seat-1], mode:"fight"}); start(); }, 400);
+    if (m.t === "leave") stop();
+    if (m.t === "in") {
+      if ((m.b & 1) && Math.random() < 0.04) Net.emit({t:"hap", e:"hit_dealt"});
+      if ((m.b & 4) && !(prevB & 4) && st.turbo > 0) { st.turbo--; Net.emit({t:"hap", e:"turbo"}); }
+      if ((m.b & 2) && !(prevB & 2) && st.cdB <= 0) st.cdB = 1;
+      if ((m.b & 8) && st.flip > 0) st.flip = 0;
+      prevB = m.b;
+    }
+  }
+  let prevB = 0;
+  function start(){
+    stop(); t = 0; st = { hp:[100,100,100,100,100,100], heat:0, turbo:3, cdB:0, res:1, flip:0, edge:false };
+    timer = setInterval(() => {
+      t += 0.1; st.cdB = Math.max(0, st.cdB - 0.1/6);
+      st.heat = Math.max(0, st.heat - 0.4 + (S.buttons & 1 ? 1.2 : 0));
+      st.res = Math.max(0, Math.min(1, st.res + (S.buttons & 1 ? -0.01 : 0.004)));
+      st.edge = Math.sin(t / 3) > 0.92;
+      const r = Math.random();
+      if (r < 0.025) { const i = Math.floor(Math.random()*6); st.hp[i] = Math.max(0, st.hp[i] - 18);
+        Net.emit({t:"hap", e: st.hp[i] === 0 ? (i === 5 ? "wheel_lost" : "part_lost") : "hit_taken"}); }
+      else if (r < 0.03) Net.emit({t:"hap", e:"spinner_bite"});
+      if (st.flip > 0) { st.flip -= 0.1; if (Math.abs(st.flip - Math.round(st.flip)) < 0.05) Net.emit({t:"hap", e:"flip_tick"}); if (st.flip <= 0.01) { st.flip = 0; end(false); return; } }
+      else if (Math.random() < 0.004) st.flip = 3;
+      if (t > 75) { end(true); return; }
+      Net.emit(Object.assign({t:"st", view:VIEWS[S.view][0], steer: S.view ? "car" : "seat", inv:false}, st));
+    }, 100);
+  }
+  function end(win){ stop(); Net.emit({t:"hap", e: win ? "point_won" : "point_lost"}); Net.emit({t:"seat", s:S.seat, mode:"result", win, score: win ? "2:1" : "1:2"}); }
+  function stop(){ if (timer) clearInterval(timer); timer = null; }
+  return { recv };
+})();
+
+/* ================== Экраны ================== */
+function show(id){ document.querySelectorAll(".screen").forEach(e => e.classList.toggle("on", e.id === id));
+  document.body.classList.toggle("playing", id === "fight"); S.mode = id; }
+function setSeatColor(c){ document.documentElement.style.setProperty("--seat", c); }
+
+// Вход
+(function buildJoin(){
+  const box = $("seatPick");
+  for (let i = 1; i <= 6; i++) {
+    const b = document.createElement("button"); b.textContent = i; b.style.background = SEAT_COLORS[i-1];
+    b.onclick = () => { S.seat = i; setSeatColor(SEAT_COLORS[i-1]); [...box.children].forEach(x => x.classList.toggle("sel", +x.textContent === i)); Haptics.play("tap", true); };
+    box.appendChild(b);
+  }
+  $("nameIn").value = store.get("name", "");
+  if (S.seat) { box.children[S.seat-1].click(); $("joinSub").textContent = "Место " + S.seat + " · введи имя"; }
+  $("joinBtn").onclick = () => {
+    if (!S.seat) { $("joinErr").textContent = "Выбери место"; return; }
+    S.name = ($("nameIn").value.trim() || ("Игрок " + S.seat)).slice(0, 14); store.set("name", S.name);
+    goFullscreen(); Net.send({t:"join", s:S.seat, k:S.key, name:S.name});
+  };
+})();
+
+// Выбор машины
+(function buildPick(){
+  const box = $("cars");
+  CARS.forEach(([id, name, type]) => {
+    const c = document.createElement("div"); c.className = "card"; c.dataset.id = id;
+    c.innerHTML = `<div class="art">${/* DESIGN: превью */""}арт машины</div><b>${name}</b><small>${type}</small>`;
+    c.onclick = () => { S.car = id; [...box.children].forEach(x => x.classList.toggle("sel", x === c)); Net.send({t:"pick", m:id}); Haptics.play("tap", true); };
+    box.appendChild(c);
+  });
+  $("readyBtn").onclick = () => { if (!S.car) box.children[0].click(); Net.send({t:"ready"}); Haptics.play("mode", true); };
+})();
+
+Net.on("seat", m => {
+  if (m.color) setSeatColor(m.color);
+  if (m.error) { $("joinErr").textContent = m.error; show("join"); return; }
+  if (m.mode === "pick") { show("pick"); let left = 20; $("pickTimer").textContent = left + " с";
+    const iv = setInterval(() => { if (S.mode !== "pick") return clearInterval(iv); left--; $("pickTimer").textContent = Math.max(0,left) + " с"; if (left <= 0) { clearInterval(iv); $("readyBtn").click(); } }, 1000); }
+  if (m.mode === "fight") enterFight();
+  if (m.mode === "result") { $("resTitle").textContent = m.win ? "Победа!" : "Поражение"; $("resSub").textContent = "Счёт " + (m.score || ""); show("result"); releaseAll(); }
+});
+$("againBtn").onclick = () => show("pick");
+
+function enterFight(){
+  const car = CARS.find(c => c[0] === S.car) || CARS[0];
+  $("seatNum").textContent = S.seat; $("whoName").textContent = S.name; $("whoCar").textContent = car[1];
+  $("lblA").textContent = car[3]; $("lblB").textContent = car[4]; $("resLbl").textContent = car[5] === "—" ? "Оружие" : car[5];
+  $("bY").dataset.can = SELF_RIGHT.has(car[0]) ? "1" : "";
+  $("parts").innerHTML = "<span></span>".repeat(6);
+  S.view = 0; $("viewBtn").textContent = "Вид: выкл";
+  show("fight"); keepAwake();
+}
+
+// Состояние от стола
+Net.on("st", m => {
+  const parts = $("parts").children;
+  (m.hp || []).forEach((v, i) => { if (parts[i]) parts[i].style.background = v <= 0 ? "#555" : v < 40 ? "#d24a3a" : v < 70 ? "#e8c33a" : "#3fb46b"; });
+  $("heat").style.width = (m.heat || 0) + "%";
+  $("res").style.width = Math.round((m.res ?? 1) * 100) + "%";
+  [...document.querySelectorAll("#bT .pips i")].forEach((p, i) => p.classList.toggle("off", i >= (m.turbo ?? 3)));
+  $("cdB").style.setProperty("--cd", Math.round((m.cdB || 0) * 100) + "%");
+  $("edge").style.opacity = m.edge ? 0.55 : 0;
+  if (m.edge && !S._edgeT) S._edgeT = setInterval(() => Haptics.play("edge"), 400);
+  if (!m.edge && S._edgeT) { clearInterval(S._edgeT); S._edgeT = null; }
+  const flipped = (m.flip || 0) > 0;
+  $("bY").classList.toggle("show", flipped && !!$("bY").dataset.can);
+  $("flipBar").style.display = flipped ? "block" : "none";
+  if (flipped) $("flipBar").textContent = Math.ceil(m.flip);
+});
+Net.on("hap", m => Haptics.play(m.e));
+
+/* ================== Джойстик (плавающий) ================== */
+(function stick(){
+  const zone = $("stickZone"), base = $("stickBase"), knob = $("stickKnob"), hint = $("stickHint");
+  const R = 60, DEAD = 0.10, CURVE = 1.6;
+  let id = null, cx = 0, cy = 0;
+  zone.addEventListener("pointerdown", e => {
+    if (id !== null) return; id = e.pointerId; zone.setPointerCapture(id);
+    const r = zone.getBoundingClientRect(); cx = e.clientX - r.left; cy = e.clientY - r.top;
+    base.style.left = knob.style.left = cx + "px"; base.style.top = knob.style.top = cy + "px";
+    base.style.display = knob.style.display = "block"; hint.style.display = "none";
+  });
+  zone.addEventListener("pointermove", e => {
+    if (e.pointerId !== id) return;
+    const r = zone.getBoundingClientRect(); let dx = e.clientX - r.left - cx, dy = e.clientY - r.top - cy;
+    let d = Math.hypot(dx, dy);
+    if (d > R) { cx += dx * (1 - R / d); cy += dy * (1 - R / d); dx = e.clientX - r.left - cx; dy = e.clientY - r.top - cy; d = R;  // центр подтягивается за пальцем
+      base.style.left = cx + "px"; base.style.top = cy + "px"; }
+    knob.style.left = (cx + dx) + "px"; knob.style.top = (cy + dy) + "px";
+    let m = d / R; m = m < DEAD ? 0 : Math.pow((m - DEAD) / (1 - DEAD), CURVE);
+    const a = Math.atan2(dy, dx); S.x = +(Math.cos(a) * m).toFixed(3); S.y = +(-Math.sin(a) * m).toFixed(3);
+    sendInput();
+  });
+  const up = e => { if (e.pointerId !== id) return; id = null; S.x = S.y = 0; base.style.display = knob.style.display = "none"; sendInput(); };
+  zone.addEventListener("pointerup", up); zone.addEventListener("pointercancel", up);
+})();
+
+/* ================== Кнопки (со скольжением пальца) ================== */
+const ptrBtn = new Map();
+function padAt(x, y){ const el = document.elementFromPoint(x, y); return el && el.closest ? el.closest(".pad") : null; }
+function recomputeButtons(){
+  let b = 0; ptrBtn.forEach(p => { if (p) b |= +p.dataset.b; });
+  document.querySelectorAll(".pad").forEach(p => p.classList.toggle("down", (b & +p.dataset.b) !== 0));
+  const pressed = b & ~S.buttons; if (pressed) Haptics.play("tap");
+  S.buttons = b; sendInput();
+}
+(function pads(){
+  const zone = $("btnZone");
+  zone.addEventListener("pointerdown", e => { zone.setPointerCapture(e.pointerId); ptrBtn.set(e.pointerId, padAt(e.clientX, e.clientY)); recomputeButtons(); });
+  zone.addEventListener("pointermove", e => { if (!ptrBtn.has(e.pointerId)) return; const p = padAt(e.clientX, e.clientY);
+    if (p !== ptrBtn.get(e.pointerId)) { ptrBtn.set(e.pointerId, p); recomputeButtons(); } });
+  const up = e => { ptrBtn.delete(e.pointerId); recomputeButtons(); };
+  zone.addEventListener("pointerup", up); zone.addEventListener("pointercancel", up);
+})();
+function releaseAll(){ ptrBtn.clear(); S.buttons = 0; S.x = S.y = 0; document.querySelectorAll(".pad").forEach(p => p.classList.remove("down")); }
+
+/* ================== Вид (личное окно, TBL-03) ================== */
+$("viewBtn").addEventListener("click", () => {
+  S.view = (S.view + 1) % VIEWS.length; $("viewBtn").textContent = "Вид: " + VIEWS[S.view][1];
+  S.buttons |= 16; sendInput(); S.buttons &= ~16; sendInput();
+  toast(S.view ? "Руль: от машины" : "Руль: от себя"); Haptics.play("mode", true);
+});
+function toast(t){ const el = $("toast"); el.textContent = t; el.style.opacity = 1; clearTimeout(toast._t); toast._t = setTimeout(() => el.style.opacity = 0, 1500); }
+
+/* ================== Отправка ввода: при изменении и 30 раз/с ================== */
+function sendInput(force){
+  if (S.mode !== "fight") return;
+  const key = S.x + "," + S.y + "," + S.buttons;
+  if (!force && key === S.lastSent) return;
+  S.lastSent = key; Net.send({t:"in", q:++S.seq, x:S.x, y:S.y, b:S.buttons});
+}
+setInterval(() => sendInput(true), 33);
+
+/* ================== Меню (удержание значка места 1 с) ================== */
+(function menu(){
+  const badge = $("seatBadge"), hold = badge.querySelector(".hold"); let t0 = 0, raf = 0;
+  const tick = () => { const p = Math.min(1, (performance.now() - t0) / 1000); hold.style.setProperty("--p", (p*100) + "%");
+    if (p >= 1) { stop(); $("menu").classList.add("on"); releaseAll(); Haptics.play("mode", true); } else raf = requestAnimationFrame(tick); };
+  const stop = () => { cancelAnimationFrame(raf); hold.style.setProperty("--p", "0%"); };
+  badge.addEventListener("pointerdown", e => { e.stopPropagation(); t0 = performance.now(); raf = requestAnimationFrame(tick); });
+  badge.addEventListener("pointerup", stop); badge.addEventListener("pointercancel", stop); badge.addEventListener("pointerleave", stop);
+  $("menuClose").onclick = () => $("menu").classList.remove("on");
+  $("optVib").checked = S.vib = store.get("vib", true);
+  $("optVib").onchange = e => { S.vib = e.target.checked; store.set("vib", S.vib); };
+  $("optLefty").checked = store.get("lefty", false); document.body.classList.toggle("lefty", $("optLefty").checked);
+  $("optLefty").onchange = e => { document.body.classList.toggle("lefty", e.target.checked); store.set("lefty", e.target.checked); };
+  $("leaveBtn").onclick = () => { Net.send({t:"leave"}); $("menu").classList.remove("on"); show("join"); };
+})();
+
+/* ================== Экран не гаснет, полный экран ================== */
+let wakeLock = null;
+async function keepAwake(){ try { if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen"); } catch(e){} }
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && S.mode === "fight") keepAwake();
+  if (document.visibilityState === "hidden") { releaseAll(); sendInput(true); }   // свернули — машина стоит
+});
+function goFullscreen(){
+  const el = document.documentElement;
+  try { (el.requestFullscreen || el.webkitRequestFullscreen || (()=>{})).call(el); } catch(e){}
+  try { screen.orientation && screen.orientation.lock && screen.orientation.lock("landscape").catch(()=>{}); } catch(e){}
+}
+document.addEventListener("contextmenu", e => e.preventDefault());
+document.addEventListener("gesturestart", e => e.preventDefault());
+
+/* ================== Старт ================== */
+setSeatColor(SEAT_COLORS[(S.seat || 1) - 1]);
+show("join"); Net.connect();
+</script>
+</body>
+</html>

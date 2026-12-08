@@ -91,6 +91,7 @@
   .lefty #bA{right:auto;left:calc(34px + var(--safe-l))} .lefty #bB,.lefty #bT{right:auto;left:calc(132px + var(--safe-l))} .lefty #bY{right:auto;left:calc(50px + var(--safe-l))}
   .lefty #stickHint{left:82%}
   #iosHaptic{position:fixed;left:-100px;top:-100px;opacity:0;pointer-events:none}
+.art img{width:100%;height:100%;object-fit:contain;background:#191c1e}.art{overflow:hidden}#parts{display:grid;grid-template-columns:repeat(2,1fr);gap:3px;transform:skewY(-5deg)}
 </style>
 </head>
 <body>
@@ -168,7 +169,7 @@ const SELF_RIGHT = new Set(["volt_mantis","frost_bull","brass_halberd","raven_ax
 const VIEWS = [["off","выкл"],["cab","кабина"],["chase","сзади-сбоку"]];
 
 const qs = new URLSearchParams(location.search);
-const S = { seat: +qs.get("s") || 0, table: qs.get("t") || "demo", key: qs.get("k") || "", name: "", car: null,
+const S = { seat: +qs.get("s") || 0, table: qs.get("t") || "demo", key: new URLSearchParams(location.hash.slice(1)).get("k") || qs.get("k") || "", name: "", car: null,
             view: 0, vib: true, mode: "join", buttons: 0, x: 0, y: 0, seq: 0, lastSent: "", turbo: 3 };
 const $ = id => document.getElementById(id);
 const store = { get(k,d){ try{ const v = localStorage.getItem("tts_"+k); return v===null?d:JSON.parse(v);}catch(e){return d;} },
@@ -200,7 +201,7 @@ const Haptics = (() => {
 
 /* ================== Связь (TBL-08) ================== */
 const Net = (() => {
-  const url = qs.get("ws");
+  const url = S.key ? (location.protocol==="https:"?"wss://":"ws://")+location.host+"/play" : null;
   let ws = null, backoff = 500, pingT = 0;
   const handlers = {};
   function on(t, fn){ handlers[t] = fn; }
@@ -212,7 +213,7 @@ const Net = (() => {
   function connect(){
     if (!url) { setPing(8); return; }
     ws = new WebSocket(url);
-    ws.onopen = () => { backoff = 500; if (S.seat) send({t:"join", s:S.seat, k:S.key, name:S.name}); };
+    ws.onopen = () => { backoff = 500; if (S.seat && S.name) send({t:"join", s:S.seat, k:S.key, name:S.name}); };
     ws.onmessage = ev => { let m; try{ m = JSON.parse(ev.data); }catch(e){ return; }
       if (m.t === "pong") setPing(performance.now() - m.c); else emit(m); };
     ws.onclose = () => { setPing(999); setTimeout(connect, backoff); backoff = Math.min(backoff * 2, 4000); };
@@ -287,14 +288,16 @@ function setSeatColor(c){ document.documentElement.style.setProperty("--seat", c
   const box = $("cars");
   CARS.forEach(([id, name, type]) => {
     const c = document.createElement("div"); c.className = "card"; c.dataset.id = id;
-    c.innerHTML = `<div class="art">${/* DESIGN: превью */""}арт машины</div><b>${name}</b><small>${type}</small>`;
+    c.innerHTML = `<div class="art"><img alt="" src="/art/${id.replaceAll("_","-")}"></div><b>${name}</b><small>${type}</small>`;
     c.onclick = () => { S.car = id; [...box.children].forEach(x => x.classList.toggle("sel", x === c)); Net.send({t:"pick", m:id}); Haptics.play("tap", true); };
     box.appendChild(c);
   });
   $("readyBtn").onclick = () => { if (!S.car) box.children[0].click(); Net.send({t:"ready"}); Haptics.play("mode", true); };
 })();
 
+Net.on("session", m => { S.key=m.k; history.replaceState(null,"","#k="+m.k); });
 Net.on("seat", m => {
+  if(m.car) S.car=m.car;
   if (m.color) setSeatColor(m.color);
   if (m.error) { $("joinErr").textContent = m.error; show("join"); return; }
   if (m.mode === "pick") { show("pick"); let left = 20; $("pickTimer").textContent = left + " с";

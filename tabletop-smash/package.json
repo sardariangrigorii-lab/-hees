@@ -1,0 +1,18 @@
+{
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.14.0",
+    "esbuild": "^0.25.0",
+    "playwright-core": "^1.49.1",
+    "three": "^0.160.0"
+  },
+  "devDependencies": {
+    "prettier": "^3.4.2"
+  },
+  "name": "tabletop-smash-arena",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node testall.cjs"
+  }
+}
